@@ -10,6 +10,7 @@
 #define IDC_HOTKEY              1006
 #define IDC_AUTOSTART           1007
 #define IDC_LANGUAGE            1008
+#define IDC_UPDATES             1009
 
 #define IDC_ALERT_MSG           1010
 #define IDC_ALERT_ANCHOR        1011

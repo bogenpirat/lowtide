@@ -1,0 +1,111 @@
+name: Publish release
+
+# Manual: builds main with the given version baked into lowtide.exe, then tags
+# the commit v<version> and publishes a release with the exe and its checksum.
+# The running app offers that release as an update to older versions.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, as x.y.z (higher than every existing release)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+# One release at a time, so two runs cannot both pass the "newer" check.
+concurrency:
+  group: publish-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: windows-latest
+    env:
+      CARGO_TERM_COLOR: always
+      VERSION: ${{ inputs.version }}
+    steps:
+      - name: Require main
+        if: github.ref != 'refs/heads/main'
+        shell: bash
+        run: |
+          echo "::error::Releases are made from main, not $GITHUB_REF."
+          exit 1
+
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Validate version
+        shell: bash
+        run: |
+          if ! [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::Version '$VERSION' is not of the form x.y.z (digits only, no leading zeros, no 'v')."
+            exit 1
+          fi
+          if git rev-parse -q --verify "refs/tags/v$VERSION" > /dev/null; then
+            echo "::error::Tag v$VERSION already exists."
+            exit 1
+          fi
+          latest=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sed 's/^v//' | sort -V | tail -n 1)
+          if [ -n "$latest" ]; then
+            highest=$(printf '%s\n%s\n' "$latest" "$VERSION" | sort -V | tail -n 1)
+            if [ "$highest" != "$VERSION" ] || [ "$latest" = "$VERSION" ]; then
+              echo "::error::Version $VERSION is not higher than the latest release $latest."
+              exit 1
+            fi
+            echo "Releasing $VERSION (previous: $latest)"
+          else
+            echo "Releasing $VERSION (first release)"
+          fi
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Test
+        run: cargo test --locked
+
+      - name: Build
+        env:
+          LOWTIDE_VERSION: ${{ inputs.version }}
+        run: cargo build --release --locked
+
+      - name: Check baked-in version
+        shell: pwsh
+        run: |
+          $actual = (Get-Item target/release/lowtide.exe).VersionInfo.ProductVersion
+          if ($actual -ne $env:VERSION) {
+            Write-Output "::error::lowtide.exe reports version '$actual', expected '$env:VERSION'."
+            exit 1
+          }
+          Write-Output "lowtide.exe is version $actual"
+
+      - name: Package
+        shell: bash
+        run: |
+          mkdir dist
+          cp target/release/lowtide.exe dist/
+          cd dist
+          sha256sum lowtide.exe > lowtide.exe.sha256
+          cat lowtide.exe.sha256
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: lowtide-${{ inputs.version }}
+          path: dist/*
+
+      # Creates the tag on the commit that was built, only now that everything passed.
+      - name: Publish release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$VERSION" dist/lowtide.exe dist/lowtide.exe.sha256 \
+            --target "$GITHUB_SHA" \
+            --title "Lowtide v$VERSION" \
+            --generate-notes

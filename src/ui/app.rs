@@ -1,6 +1,7 @@
 //! The UI thread: a hidden top-level window that receives snapshots from the
 //! monitor, tray and hotkey input, device and display changes, and drives the
-//! two overlays.
+//! two overlays. It also schedules update checks; the network work itself runs
+//! on short-lived worker threads (see [`crate::update`]).
 //!
 //! The two overlays are independent windows. The alert's visibility depends
 //! only on battery state; the info popup only on the hotkey and its timer.
@@ -25,7 +26,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     TrackPopupMenuEx, TranslateMessage, UnregisterDeviceNotification, DBT_DEVICEARRIVAL,
     DBT_DEVICEREMOVECOMPLETE, DBT_DEVTYP_DEVICEINTERFACE, DEVICE_NOTIFY_WINDOW_HANDLE,
     DEV_BROADCAST_DEVICEINTERFACE_W, HDEVNOTIFY, MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG,
-    TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_CONTEXTMENU, WM_DESTROY,
+    TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_CLOSE, WM_CONTEXTMENU, WM_DESTROY,
     WM_DEVICECHANGE, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_HOTKEY, WM_NULL, WM_SETTINGCHANGE,
     WM_TIMER, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
@@ -48,6 +49,7 @@ use crate::i18n::{self, fill, t};
 use crate::model::{BatteryInfo, ChargeState, Connection, DeviceId, DeviceState, Snapshot};
 use crate::monitor::{Command, Monitor};
 use crate::sources::{self, BatterySource};
+use crate::update::{self, Release};
 
 pub const MAIN_CLASS: PCWSTR = w!("LowtideMain");
 /// Monitor -> UI: a new snapshot is in the shared slot.
@@ -61,12 +63,18 @@ pub const WM_APP_OPEN_SETTINGS: u32 = WM_APP + 4;
 pub const WM_APP_OPEN_STATISTICS: u32 = WM_APP + 5;
 /// Statistics window -> app: recompute its numbers (they age even without new readings).
 const WM_APP_REFRESH_STATISTICS: u32 = WM_APP + 6;
+/// Update worker -> UI: a check or install finished; the outcome is in the update slot.
+const WM_APP_UPDATE_DONE: u32 = WM_APP + 7;
 
 /// Keyboard activation of the tray icon (not exported by the windows crate).
 const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
 const HOTKEY_ID: i32 = 1;
 const TIMER_INFO: usize = 1;
 const TIMER_RESCAN: usize = 2;
+const TIMER_UPDATE: usize = 3;
+/// The first automatic update check waits this long after start, so the network
+/// is up when Lowtide starts with Windows.
+const FIRST_UPDATE_CHECK: Duration = Duration::from_secs(60);
 /// Plug events come in bursts (one per HID collection); rescan once after they settle.
 const RESCAN_DEBOUNCE_MS: u32 = 1500;
 
@@ -76,11 +84,51 @@ const MENU_SETTINGS: usize = 3;
 const MENU_QUIT: usize = 4;
 const MENU_MUTE: usize = 5;
 const MENU_STATISTICS: usize = 6;
+const MENU_CHECK_UPDATE: usize = 7;
+const MENU_UPDATE: usize = 8;
 
 pub struct Options {
     pub simulate: Option<u8>,
     pub open_settings: bool,
     pub open_statistics: bool,
+    /// Started by an update (`--after-update`).
+    pub updated: bool,
+}
+
+enum UpdateJob {
+    Check { manual: bool },
+    Install(Release),
+}
+
+enum UpdateOutcome {
+    Checked { manual: bool, result: std::result::Result<Option<Release>, String> },
+    Installed(std::result::Result<(), String>),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum UpdateBusy {
+    Idle,
+    Checking,
+    Installing,
+}
+
+struct Updates {
+    /// The newest release above our version, from the last successful check.
+    available: Option<Release>,
+    busy: UpdateBusy,
+    /// Worker -> UI hand-over, like the snapshot slot.
+    slot: Arc<Mutex<Option<UpdateOutcome>>>,
+    /// Off for `--simulate`, which may run beside the real instance.
+    automatic: bool,
+}
+
+/// What the tray menu shows; gathered before the menu's modal loop starts.
+struct MenuState {
+    /// None when nothing is low (greyed out), otherwise whether it is checked.
+    mute: Option<bool>,
+    /// Tag of an available update.
+    update: Option<String>,
+    update_busy: UpdateBusy,
 }
 
 struct App {
@@ -99,6 +147,7 @@ struct App {
     history: History,
     /// A failed history write is reported once, not on every snapshot.
     history_error_shown: bool,
+    updates: Updates,
 }
 
 thread_local! {
@@ -193,7 +242,17 @@ pub fn run(opts: Options) -> Result<()> {
             // A simulated device must not end up in the real history.
             history: if opts.simulate.is_some() { History::in_memory() } else { History::load() },
             history_error_shown: false,
+            updates: Updates {
+                available: None,
+                busy: UpdateBusy::Idle,
+                slot: Arc::new(Mutex::new(None)),
+                automatic: opts.simulate.is_none(),
+            },
         };
+        if opts.updated {
+            app.tray.inform(t().notify_updated, &fill!(t().notify_updated_text, version = update::VERSION));
+        }
+        app.schedule_update_check(None);
         if let Some(e) = config_error {
             app.tray.notify(t().notify_config_error, &e);
         }
@@ -352,6 +411,13 @@ impl App {
             "Lowtide"
         };
         let mut tip = String::from(header);
+        // Right below the header, so a long device list cannot cut it off.
+        if let Some(r) = &self.updates.available {
+            let line = if self.updates.busy == UpdateBusy::Installing { s.tray_updating } else { s.tray_update_available };
+            tip.push('\n');
+            tip.push_str(&fill!(line, version = r.tag));
+        }
+        self.tray.set_update_available(self.updates.available.is_some());
         for d in &self.snapshot.devices {
             tip.push('\n');
             match &d.battery {
@@ -433,6 +499,9 @@ impl App {
                 .map_err(|e| fill!(t().autostart_failed, error = e.message()))?;
         }
         self.config.save().map_err(|e| fill!(t().save_failed, error = e))?;
+        if old.check_for_updates != self.config.check_for_updates {
+            self.schedule_update_check(None);
+        }
         if old.poll_interval_s != self.config.poll_interval_s {
             self.monitor
                 .send(Command::SetPollInterval(Duration::from_secs(self.config.poll_interval_s.into())));
@@ -463,8 +532,121 @@ impl App {
         match id {
             TIMER_INFO => self.info.hide(),
             TIMER_RESCAN => self.monitor.send(Command::Rescan),
+            TIMER_UPDATE => {
+                if self.updates.busy == UpdateBusy::Idle {
+                    self.start_update_job(UpdateJob::Check { manual: false });
+                } else {
+                    // A manual check or an install is running; look again later.
+                    self.schedule_update_check(Some(update::RETRY_INTERVAL));
+                }
+            }
             _ => {}
         }
+    }
+
+    fn menu_state(&self) -> MenuState {
+        MenuState {
+            mute: self.mute_menu_state(),
+            update: self.updates.available.as_ref().map(|r| r.tag.clone()),
+            update_busy: self.updates.busy,
+        }
+    }
+
+    // ---- updates ------------------------------------------------------------------------
+
+    /// Arm the automatic check `delay` from now; with None, whenever the next
+    /// daily check is due, but not before [`FIRST_UPDATE_CHECK`]. Turned off in
+    /// the settings, no automatic check runs (manual ones still do).
+    fn schedule_update_check(&mut self, delay: Option<Duration>) {
+        unsafe {
+            if !(self.config.check_for_updates && self.updates.automatic) {
+                let _ = KillTimer(Some(self.hwnd), TIMER_UPDATE);
+                return;
+            }
+            let delay = delay.unwrap_or_else(|| {
+                update::next_check_delay(update::last_check(), SystemTime::now()).max(FIRST_UPDATE_CHECK)
+            });
+            let ms = u32::try_from(delay.as_millis()).unwrap_or(u32::MAX);
+            SetTimer(Some(self.hwnd), TIMER_UPDATE, ms, None);
+        }
+    }
+
+    /// Tray "Check for updates".
+    fn check_for_updates_now(&mut self) {
+        if self.updates.busy == UpdateBusy::Idle {
+            self.start_update_job(UpdateJob::Check { manual: true });
+        }
+    }
+
+    /// Tray "Update to vX".
+    fn install_update(&mut self) {
+        if self.updates.busy != UpdateBusy::Idle {
+            return;
+        }
+        if let Some(release) = self.updates.available.clone() {
+            self.start_update_job(UpdateJob::Install(release));
+        }
+    }
+
+    fn start_update_job(&mut self, job: UpdateJob) {
+        self.updates.busy = match job {
+            UpdateJob::Check { .. } => UpdateBusy::Checking,
+            UpdateJob::Install(_) => UpdateBusy::Installing,
+        };
+        self.update_tray();
+        let slot = self.updates.slot.clone();
+        let target = PostTarget(self.hwnd.0 as usize);
+        let spawned = std::thread::Builder::new().name("lowtide-update".into()).spawn(move || {
+            let outcome = match job {
+                UpdateJob::Check { manual } => UpdateOutcome::Checked { manual, result: update::check() },
+                UpdateJob::Install(release) => UpdateOutcome::Installed(update::download_and_install(&release)),
+            };
+            *slot.lock().unwrap() = Some(outcome);
+            target.post(WM_APP_UPDATE_DONE);
+        });
+        if let Err(e) = spawned {
+            self.updates.busy = UpdateBusy::Idle;
+            self.update_tray();
+            self.tray.notify(t().notify_update_failed, &e.to_string());
+        }
+    }
+
+    fn on_update_done(&mut self) {
+        let Some(outcome) = self.updates.slot.lock().unwrap().take() else { return };
+        self.updates.busy = UpdateBusy::Idle;
+        let s = t();
+        match outcome {
+            UpdateOutcome::Checked { manual, result: Ok(found) } => {
+                let _ = update::record_check(SystemTime::now());
+                self.schedule_update_check(Some(update::CHECK_INTERVAL));
+                if manual {
+                    match &found {
+                        Some(r) => self.tray.inform(
+                            &fill!(s.notify_update_available, version = r.tag),
+                            &fill!(s.notify_update_hint, version = r.tag),
+                        ),
+                        None => self.tray.inform(s.notify_up_to_date, &fill!(s.notify_up_to_date_text, version = update::VERSION)),
+                    }
+                }
+                self.updates.available = found;
+            }
+            UpdateOutcome::Checked { manual, result: Err(e) } => {
+                if manual {
+                    self.tray.notify(s.notify_update_check_failed, &e);
+                } else {
+                    self.schedule_update_check(Some(update::RETRY_INTERVAL));
+                }
+            }
+            UpdateOutcome::Installed(Ok(())) => {
+                // The new exe is starting and waits for us to exit; the normal
+                // shutdown removes the tray icon and stops the monitor.
+                unsafe {
+                    let _ = PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+                }
+            }
+            UpdateOutcome::Installed(Err(e)) => self.tray.notify(s.notify_update_failed, &e),
+        }
+        self.update_tray();
     }
 }
 
@@ -481,23 +663,31 @@ impl Drop for App {
     }
 }
 
-fn show_tray_menu(hwnd: HWND, at: POINT, mute: Option<bool>) -> usize {
+fn show_tray_menu(hwnd: HWND, at: POINT, state: &MenuState) -> usize {
     unsafe {
         let Ok(menu) = CreatePopupMenu() else { return 0 };
         let s = t();
         let _ = AppendMenuW(menu, MF_STRING, MENU_STATUS, &HSTRING::from(s.menu_status));
         let _ = AppendMenuW(menu, MF_STRING, MENU_REFRESH, &HSTRING::from(s.menu_refresh));
-        let mute_flags = match mute {
+        let mute_flags = match state.mute {
             None => MF_STRING | MF_GRAYED,
             Some(true) => MF_STRING | MF_CHECKED,
             Some(false) => MF_STRING,
         };
         let _ = AppendMenuW(menu, mute_flags, MENU_MUTE, &HSTRING::from(s.menu_mute));
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+        let update_flags = if state.update_busy == UpdateBusy::Idle { MF_STRING } else { MF_STRING | MF_GRAYED };
+        let _ = AppendMenuW(menu, update_flags, MENU_CHECK_UPDATE, &HSTRING::from(s.menu_check_update));
+        if let Some(tag) = &state.update {
+            let _ = AppendMenuW(menu, update_flags, MENU_UPDATE, &HSTRING::from(fill!(s.menu_update, version = tag)));
+        }
+        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         let _ = AppendMenuW(menu, MF_STRING, MENU_STATISTICS, &HSTRING::from(s.menu_statistics));
         let _ = AppendMenuW(menu, MF_STRING, MENU_SETTINGS, &HSTRING::from(s.menu_settings));
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-        let _ = AppendMenuW(menu, MF_STRING, MENU_QUIT, &HSTRING::from(s.menu_quit));
+        // Quitting halfway through swapping the exe could leave no exe behind.
+        let quit_flags = if state.update_busy == UpdateBusy::Installing { MF_STRING | MF_GRAYED } else { MF_STRING };
+        let _ = AppendMenuW(menu, quit_flags, MENU_QUIT, &HSTRING::from(s.menu_quit));
         // Required so the menu closes when the user clicks elsewhere.
         let _ = SetForegroundWindow(hwnd);
         let cmd = TrackPopupMenuEx(
@@ -527,6 +717,12 @@ fn run_menu_command(hwnd: HWND, cmd: usize) {
         }
         MENU_STATISTICS => {
             with_app(|a| a.open_statistics());
+        }
+        MENU_CHECK_UPDATE => {
+            with_app(|a| a.check_for_updates_now());
+        }
+        MENU_UPDATE => {
+            with_app(|a| a.install_update());
         }
         MENU_SETTINGS => open_settings(hwnd),
         MENU_QUIT => unsafe {
@@ -562,6 +758,7 @@ extern "system" fn main_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
         }
         WM_APP_OPEN_STATISTICS => with_app(|a| a.open_statistics()).is_some(),
         WM_APP_REFRESH_STATISTICS => with_app(|a| a.refresh_statistics()).is_some(),
+        WM_APP_UPDATE_DONE => with_app(|a| a.on_update_done()).is_some(),
         WM_APP_TRAY => {
             // NOTIFYICON_VERSION_4: event in LOWORD(lparam), anchor point in wparam.
             let event = (lparam.0 & 0xFFFF) as u32;
@@ -569,8 +766,9 @@ extern "system" fn main_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
             match event {
                 WM_CONTEXTMENU => {
                     // No app borrow is held while the menu's modal loop runs.
-                    let mute = with_app(|a| a.mute_menu_state()).flatten();
-                    let cmd = show_tray_menu(hwnd, at, mute);
+                    let state = with_app(|a| a.menu_state())
+                        .unwrap_or(MenuState { mute: None, update: None, update_busy: UpdateBusy::Idle });
+                    let cmd = show_tray_menu(hwnd, at, &state);
                     run_menu_command(hwnd, cmd);
                 }
                 NIN_SELECT | NIN_KEYSELECT => {

@@ -1,6 +1,8 @@
 [package]
 name = "lowtide"
-version = "0.1.0"
+# Not the release version: that comes from LOWTIDE_VERSION, set by the
+# "Publish release" workflow (see build.rs).
+version = "0.0.0"
 edition = "2024"
 description = "Click-through low-battery overlay for wireless peripherals"
 build = "build.rs"
@@ -35,6 +37,8 @@ windows = { version = "0.62", features = [
     "Win32_Storage_FileSystem",
     "Win32_System_Console",
     "Win32_System_IO",
+    "Win32_Networking_WinHttp",
+    "Win32_Security_Cryptography",
 ] }
 
 [build-dependencies]

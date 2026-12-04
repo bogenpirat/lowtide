@@ -12,6 +12,8 @@ mod probe;
 mod sources;
 mod stats;
 mod ui;
+mod update;
+mod version;
 
 use windows::core::w;
 use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, LPARAM, WPARAM};
@@ -31,6 +33,18 @@ fn main() {
         .iter()
         .position(|a| a == "--simulate")
         .map(|i| args.get(i + 1).and_then(|s| s.parse::<u8>().ok()).unwrap_or(5));
+
+    // Restarted by an update: let the old process finish exiting first, or it
+    // would still hold the single-instance mutex below.
+    let updated = match args.iter().position(|a| a == update::AFTER_UPDATE_ARG) {
+        Some(i) => {
+            if let Some(pid) = args.get(i + 1).and_then(|s| s.parse().ok()) {
+                update::wait_for_exit(pid, std::time::Duration::from_secs(15));
+            }
+            true
+        }
+        None => false,
+    };
 
     let open_settings = args.iter().any(|a| a == "--settings");
     let open_statistics = args.iter().any(|a| a == "--statistics");
@@ -54,8 +68,11 @@ fn main() {
         }
         return;
     }
+    if simulate.is_none() {
+        update::cleanup(updated);
+    }
 
-    if let Err(e) = ui::app::run(ui::app::Options { simulate, open_settings, open_statistics }) {
+    if let Err(e) = ui::app::run(ui::app::Options { simulate, open_settings, open_statistics, updated }) {
         let text: Vec<u16> = i18n::fill!(i18n::t().start_failed, error = e).encode_utf16().chain(Some(0)).collect();
         unsafe {
             MessageBoxW(None, windows::core::PCWSTR(text.as_ptr()), w!("Lowtide"), MB_ICONERROR);

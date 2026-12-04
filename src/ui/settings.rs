@@ -46,6 +46,7 @@ mod ids {
     pub const HOTKEY: i32 = 1006;
     pub const AUTOSTART: i32 = 1007;
     pub const LANGUAGE: i32 = 1008;
+    pub const UPDATES: i32 = 1009;
     pub const ALERT_MSG: i32 = 1010;
     pub const ALERT_ANCHOR: i32 = 1011;
     pub const ALERT_MARGIN: i32 = 1012;
@@ -423,6 +424,7 @@ fn translate(hwnd: HWND, state: &State) {
         (ids::L_SECONDS, s.dlg_seconds),
         (ids::L_HOTKEY, s.dlg_hotkey),
         (ids::AUTOSTART, s.dlg_autostart),
+        (ids::UPDATES, s.dlg_check_updates),
         (ids::L_LANGUAGE, s.dlg_language),
         (ids::L_ALERT_GROUP, s.dlg_alert_group),
         (ids::L_MESSAGE, s.dlg_message),
@@ -491,6 +493,7 @@ fn init_controls(hwnd: HWND, state: &mut State) {
     set_check(hwnd, ids::SUPPRESS, c.suppress_while_charging);
     set_int(hwnd, ids::POLL, ids::POLL_SPIN, c.poll_interval_s as i32, 5, 3600);
     set_check(hwnd, ids::AUTOSTART, autostart::is_enabled());
+    set_check(hwnd, ids::UPDATES, c.check_for_updates);
     fill_language_combo(hwnd, c.language);
 
     // Hotkey control: require Ctrl or Alt, like the config parser does.
@@ -527,6 +530,7 @@ fn read_controls(hwnd: HWND, state: &State) -> Option<(Config, bool)> {
         c.language = get_language(hwnd);
         c.threshold_percent = get_int(hwnd, ids::THRESHOLD, n.field_threshold, 0, 100)? as u8;
         c.suppress_while_charging = get_check(hwnd, ids::SUPPRESS);
+        c.check_for_updates = get_check(hwnd, ids::UPDATES);
         c.poll_interval_s = get_int(hwnd, ids::POLL, n.field_poll, 5, 3600)? as u32;
         let hk = send(hwnd, ids::HOTKEY, HKM_GETHOTKEY, 0, 0) as u16;
         c.hotkey = if hk == state.initial_hotkey_control {

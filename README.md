@@ -35,7 +35,7 @@ firmware.
 
 |   |   |
 |---|---|
-| 📦 **One small exe** | A single self-contained `lowtide.exe` (~600 KB). No installer, no runtime. |
+| 📦 **One small exe** | A single self-contained `lowtide.exe` (~800 KB). No installer, no runtime; it updates itself. |
 | 🪶 **Near-zero idle cost** | About 12 MB working set, 2 threads, and no timers or polling loops between checks. |
 | ⚡ **Event-driven** | Battery events are pushed by the device and handled immediately. A fallback check runs every 60 s (configurable). |
 | 🖱️ **Never in the way** | Overlays are click-through, never steal focus and stay out of Alt-Tab. |
@@ -73,13 +73,31 @@ once, as wired. The two paths are matched by the device's unit ID.
 | Action | Result |
 |---|---|
 | **Left-click** the tray icon, or press the hotkey | Show the status popup |
-| **Right-click** the tray icon | *Show battery status*, *Refresh now*, *Mute low-battery alert*, *Statistics…*, *Settings…*, *Quit* |
+| **Right-click** the tray icon | *Show battery status*, *Refresh now*, *Mute low-battery alert*, *Check for updates*, *Update to v…* (when there is one), *Statistics…*, *Settings…*, *Quit* |
 
 The tray icon shows the lowest charge across your devices:
 
 - 🔵 **Blue**: normal
 - 🟢 **Green**: charging
 - 🔴 **Red**: alert (it stays red while the alert is muted)
+- ⬆️ A **green arrow** in the corner: an update is available
+
+### Updates
+
+Once a day, Lowtide asks GitHub whether there is a
+[release](https://github.com/bogenpirat/lowtide/releases) newer than the
+running version. If there is, a green arrow appears on the tray icon and the
+menu gets an *Update to v…* entry. Clicking it downloads the new `lowtide.exe`,
+checks it against the release's SHA-256 checksum, puts it in place of the
+running one and restarts Lowtide.
+
+- *Check for updates* in the tray menu checks right away and tells you the result.
+- Turn off *Check for updates daily* in the settings to stop the automatic
+  check; the menu entry keeps working.
+- The folder holding `lowtide.exe` must be writable for your user (so not
+  *Program Files*), since the exe is replaced in place.
+- Only versioned releases count, not the rolling *latest build*. A latest build
+  carries the version of the release it follows, so it is offered the next one.
 
 ### Muting
 
@@ -148,6 +166,7 @@ the running instance.
 - threshold, whether to alert while charging, and the check interval
 - hotkey
 - **Start with Windows**
+- **Check for updates daily**
 - language
 - for each overlay: position (9 anchors), margin or offset, popup duration,
   font, text and background colour, opacity, padding and corner radius
@@ -184,6 +203,7 @@ threshold_percent = 15
 suppress_while_charging = true
 hotkey = "Ctrl+Alt+Shift+B"   # empty disables it; Win is allowed here
 poll_interval_s = 60
+check_for_updates = true   # daily look for a newer release on GitHub
 
 [alert]
 message = ""   # empty = the language's default text; placeholders {device} {percent} {status}
@@ -233,6 +253,8 @@ unix_secs,device,percent,state,estimated,name
 line breaks in text fields are written as `%2C`, `%25` and `%0A`. The history
 is kept in full and grows by a few hundred KB per device per year. Delete the
 file to start over. `--simulate` never writes to it.
+
+The time of the last update check is kept in `%APPDATA%\lowtide\update.toml`.
 
 ### 🌍 Languages
 
@@ -295,6 +317,10 @@ cargo test
 cargo build --release   # -> target\release\lowtide.exe
 ```
 
+A local build is version `0.0.0-dev`, which any release counts as newer. Set
+`LOWTIDE_VERSION` (e.g. `1.2.3`) to build a specific version; it ends up in the
+exe's version resource and is what the updater compares.
+
 The C runtime is linked statically (`.cargo/config.toml`), and the icon,
 manifest and dialog are embedded, so the exe depends only on DLLs that ship
 with Windows.
@@ -303,19 +329,22 @@ with Windows.
 
 ### Releasing
 
-Push a tag matching the version in `Cargo.toml`:
+Versions follow [semantic versioning](https://semver.org) and are set by the
+pipeline, not in `Cargo.toml`. Run the
+[**Publish release**](.github/workflows/publish-release.yml) workflow on `main`
+(*Actions → Publish release → Run workflow*) and enter the version as `x.y.z`.
+It must be higher than every existing release. The workflow:
 
-```sh
-git tag v0.1.0
-git push origin v0.1.0
-```
+1. checks the version format, and that it is newer than the latest `v*` tag,
+2. runs the tests and builds `lowtide.exe` with that version baked in,
+3. tags the commit `vx.y.z` and publishes a GitHub release with the exe and its
+   SHA-256 checksum.
 
-The [release workflow](.github/workflows/release.yml) runs the tests, builds
-`lowtide.exe` on Windows and publishes it as a GitHub release with a SHA-256
-checksum.
+From then on, running copies of older versions offer it as an update.
 
 Every push to `main` also rebuilds the
 [**Latest build**](https://github.com/bogenpirat/lowtide/releases/tag/latest-build)
-prerelease. Its `latest-build` tag is moved to the new commit, and its files
-are replaced. A direct link to the exe that never changes:
+prerelease, versioned as the latest release plus the commit (e.g.
+`1.2.0+abc1234`). Its `latest-build` tag is moved to the new commit, and its
+files are replaced. A direct link to the exe that never changes:
 <https://github.com/bogenpirat/lowtide/releases/download/latest-build/lowtide.exe>

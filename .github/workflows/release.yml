@@ -1,12 +1,11 @@
 name: Release
 
-# - Tag v*:            publish a versioned release.
 # - Push to main:      refresh the rolling "latest-build" prerelease.
 # - Manual run:        build and test; on main it also refreshes "latest-build".
+# Versioned releases come from the "Publish release" workflow.
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
@@ -24,6 +23,8 @@ jobs:
       CARGO_TERM_COLOR: always
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # tags, for the version below
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -32,15 +33,16 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Check tag matches Cargo.toml version
-        if: startsWith(github.ref, 'refs/tags/')
+      # The latest release's version plus the commit, e.g. 1.2.0+abc1234. Semver
+      # ignores the +part, so the updater offers this build the next release,
+      # but not the one it is already newer than.
+      - name: Determine version
         shell: bash
         run: |
-          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[0].version')
-          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match Cargo.toml version $version"
-            exit 1
-          fi
+          latest=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sed 's/^v//' | sort -V | tail -n 1)
+          version="${latest:-0.0.0}+${GITHUB_SHA::7}"
+          echo "LOWTIDE_VERSION=$version" >> "$GITHUB_ENV"
+          echo "Building version $version"
 
       - name: Test
         run: cargo test --locked
@@ -62,16 +64,6 @@ jobs:
           name: lowtide
           path: dist/*
 
-      - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/')
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "$GITHUB_REF_NAME" dist/lowtide.exe dist/lowtide.exe.sha256 \
-            --title "Lowtide $GITHUB_REF_NAME" \
-            --generate-notes
-
       - name: Update latest-build prerelease
         if: github.ref == 'refs/heads/main'
         shell: bash
@@ -84,7 +76,7 @@ jobs:
           git tag -f "$TAG" "$GITHUB_SHA"
           git push -f origin "refs/tags/$TAG"
 
-          notes="Automatic build of $GITHUB_SHA from \`main\`, made $(date -u '+%Y-%m-%d %H:%M UTC').
+          notes="Automatic build of $GITHUB_SHA from \`main\` (version $LOWTIDE_VERSION), made $(date -u '+%Y-%m-%d %H:%M UTC').
 
           This is a development build and is replaced on every push to \`main\`. For stable versions, see the other releases."
 

@@ -234,6 +234,8 @@ pub struct Config {
     /// e.g. `Ctrl+Alt+Shift+B`; empty disables the hotkey.
     pub hotkey: String,
     pub poll_interval_s: u32,
+    /// Look for a new release on GitHub once a day.
+    pub check_for_updates: bool,
     pub alert: AlertConfig,
     pub info: InfoConfig,
 }
@@ -246,6 +248,7 @@ impl Default for Config {
             suppress_while_charging: true,
             hotkey: "Ctrl+Alt+Shift+B".into(),
             poll_interval_s: 60,
+            check_for_updates: true,
             alert: AlertConfig::default(),
             info: InfoConfig::default(),
         }
@@ -347,6 +350,12 @@ mod tests {
         assert_eq!(cfg.alert.anchor, Anchor::TopLeft);
         assert_eq!(cfg.alert.message, AlertConfig::default().message);
         assert_eq!(cfg.info, InfoConfig::default());
+        assert!(cfg.check_for_updates);
+    }
+
+    #[test]
+    fn update_checks_can_be_turned_off() {
+        assert!(!Config::from_toml("check_for_updates = false").unwrap().check_for_updates);
     }
 
     #[test]

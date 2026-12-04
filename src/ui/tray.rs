@@ -1,5 +1,6 @@
 //! Notification-area icon. The icon is drawn at runtime: a battery whose fill
 //! shows the lowest charge, coloured by state, adapted to light/dark taskbars.
+//! A green up-arrow in the top-right corner means an update is available.
 
 use windows::core::{w, Result};
 use windows::Win32::Foundation::HWND;
@@ -10,8 +11,8 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 use windows::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
 use windows::Win32::UI::Shell::{
-    Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_WARNING, NIM_ADD, NIM_DELETE,
-    NIM_MODIFY, NIM_SETVERSION, NOTIFYICONDATAW, NOTIFYICON_VERSION_4,
+    Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_INFO, NIIF_WARNING, NIM_ADD, NIM_DELETE,
+    NIM_MODIFY, NIM_SETVERSION, NOTIFYICONDATAW, NOTIFYICON_VERSION_4, NOTIFY_ICON_INFOTIP_FLAGS,
 };
 use windows::Win32::UI::WindowsAndMessaging::{CreateIconIndirect, DestroyIcon, HICON, ICONINFO, SM_CXSMICON};
 
@@ -29,14 +30,19 @@ pub struct Tray {
     callback_msg: u32,
     icon: HICON,
     state: Option<IconState>,
+    /// Draw the update arrow.
+    update: bool,
     tip: String,
 }
+
+/// The update arrow; brighter than the charging fill so the two never blur together.
+const UPDATE_GREEN: u32 = 0xFF2E_D158;
 
 const ICON_ID: u32 = 1;
 
 impl Tray {
     pub fn new(hwnd: HWND, callback_msg: u32) -> Tray {
-        Tray { hwnd, callback_msg, icon: HICON::default(), state: None, tip: String::new() }
+        Tray { hwnd, callback_msg, icon: HICON::default(), state: None, update: false, tip: String::new() }
     }
 
     fn data(&self) -> NOTIFYICONDATAW {
@@ -66,7 +72,7 @@ impl Tray {
             return;
         }
         if (force || self.state != Some(state))
-            && let Ok(icon) = draw_icon(state, self.hwnd) {
+            && let Ok(icon) = draw_icon(state, self.update, self.hwnd) {
                 let old = std::mem::replace(&mut self.icon, icon);
                 if !old.is_invalid() {
                     unsafe {
@@ -89,11 +95,28 @@ impl Tray {
         }
     }
 
+    /// Show or hide the update arrow.
+    pub fn set_update_available(&mut self, available: bool) {
+        if self.update != available {
+            self.update = available;
+            self.redraw();
+        }
+    }
+
     /// Non-blocking warning balloon / toast from the tray icon.
     pub fn notify(&self, title: &str, text: &str) {
+        self.balloon(NIIF_WARNING, title, text);
+    }
+
+    /// Like [`Tray::notify`], with the info icon: news, not a problem.
+    pub fn inform(&self, title: &str, text: &str) {
+        self.balloon(NIIF_INFO, title, text);
+    }
+
+    fn balloon(&self, icon: NOTIFY_ICON_INFOTIP_FLAGS, title: &str, text: &str) {
         let mut nid = self.data();
         nid.uFlags = NIF_INFO;
-        nid.dwInfoFlags = NIIF_WARNING;
+        nid.dwInfoFlags = icon;
         let t: Vec<u16> = title.encode_utf16().take(nid.szInfoTitle.len() - 1).collect();
         nid.szInfoTitle[..t.len()].copy_from_slice(&t);
         let b: Vec<u16> = text.encode_utf16().take(nid.szInfo.len() - 1).collect();
@@ -141,8 +164,9 @@ fn light_taskbar() -> bool {
     }
 }
 
-/// ARGB (straight alpha) pixels of a battery glyph, `size` x `size`.
-pub fn render_pixels(state: IconState, size: i32, light: bool) -> Vec<u32> {
+/// ARGB (straight alpha) pixels of a battery glyph, `size` x `size`,
+/// with the update arrow when `update` is set.
+pub fn render_pixels(state: IconState, size: i32, light: bool, update: bool) -> Vec<u32> {
     let s = size.max(16);
     let mut px = vec![0u32; (s * s) as usize];
     let mut rect = |x0: i32, y0: i32, x1: i32, y1: i32, argb: u32| {
@@ -186,14 +210,41 @@ pub fn render_pixels(state: IconState, size: i32, light: bool) -> Vec<u32> {
         // Make an alert readable even at 0%: a full-height red bar on the left.
         rect(fx0, y0 + inset, fx0 + (s / 8).max(2), y1 - inset, fill);
     }
+    if update {
+        draw_update_arrow(&mut px, s, light);
+    }
     px
 }
 
-fn draw_icon(state: IconState, hwnd: HWND) -> Result<HICON> {
+/// An up-arrow in the top-right corner, about half the icon tall, ringed in the
+/// taskbar's own colour so it stays apart from the battery it overlaps.
+fn draw_update_arrow(px: &mut [u32], s: i32, light: bool) {
+    let a = (s * 9 / 16) | 1; // odd, so the tip sits on one pixel
+    let half = a / 2;
+    let cx = s - 1 - half;
+    let stem = ((a / 3) | 1) / 2;
+    let inside = |x: i32, y: i32| {
+        let dx = (x - cx).abs();
+        (0..a).contains(&y) && if y <= half { dx <= y } else { dx <= stem }
+    };
+    let ring = if light { 0xFFF0_F0F0 } else { 0xFF20_2020 };
+    for y in 0..s {
+        for x in 0..s {
+            let p = &mut px[(y * s + x) as usize];
+            if inside(x, y) {
+                *p = UPDATE_GREEN;
+            } else if (-1..=1).any(|dy| (-1..=1).any(|dx| inside(x + dx, y + dy))) {
+                *p = ring;
+            }
+        }
+    }
+}
+
+fn draw_icon(state: IconState, update: bool, hwnd: HWND) -> Result<HICON> {
     unsafe {
         let dpi = GetDpiForWindow(hwnd).max(96);
         let size = GetSystemMetricsForDpi(SM_CXSMICON, dpi).max(16);
-        let pixels = render_pixels(state, size, light_taskbar());
+        let pixels = render_pixels(state, size, light_taskbar(), update);
         let bmi = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
                 biSize: size_of::<BITMAPINFOHEADER>() as u32,
@@ -228,14 +279,44 @@ mod tests {
 
     #[test]
     fn fill_grows_with_charge() {
-        let low = filled(&render_pixels(IconState::Normal(20), 32, false), 0xFF40_AAFF);
-        let high = filled(&render_pixels(IconState::Normal(90), 32, false), 0xFF40_AAFF);
+        let low = filled(&render_pixels(IconState::Normal(20), 32, false, false), 0xFF40_AAFF);
+        let high = filled(&render_pixels(IconState::Normal(90), 32, false, false), 0xFF40_AAFF);
         assert!(low > 0 && high > low * 3, "{low} vs {high}");
-        assert_eq!(filled(&render_pixels(IconState::Normal(0), 32, false), 0xFF40_AAFF), 0);
+        assert_eq!(filled(&render_pixels(IconState::Normal(0), 32, false, false), 0xFF40_AAFF), 0);
     }
 
     #[test]
     fn alert_is_visible_even_when_empty() {
-        assert!(filled(&render_pixels(IconState::Alert(0), 16, true), 0xFFF0_3A3A) > 0);
+        assert!(filled(&render_pixels(IconState::Alert(0), 16, true, false), 0xFFF0_3A3A) > 0);
+    }
+
+    #[test]
+    fn update_arrow_only_when_asked() {
+        for size in [16, 20, 24, 32] {
+            for light in [false, true] {
+                assert_eq!(filled(&render_pixels(IconState::Normal(50), size, light, false), UPDATE_GREEN), 0);
+                assert!(filled(&render_pixels(IconState::Normal(50), size, light, true), UPDATE_GREEN) >= 9, "{size}px");
+            }
+        }
+    }
+
+    #[test]
+    fn update_arrow_points_up_from_the_top_right() {
+        let s = 32;
+        let px = render_pixels(IconState::Unknown, s, false, true);
+        let green = |x: i32, y: i32| px[(y * s + x) as usize] == UPDATE_GREEN;
+        let width = |y: i32| (0..s).filter(|&x| green(x, y)).count();
+        assert_eq!(width(0), 1, "a single-pixel tip");
+        assert!(width(4) > width(0));
+        assert!((0..s / 2).all(|x| !green(x, 0)), "tip on the right half");
+        assert!((0..s).all(|x| !green(x, s - 1)), "bottom row untouched");
+    }
+
+    #[test]
+    fn update_arrow_leaves_a_low_charge_readable() {
+        for state in [IconState::Normal(20), IconState::Alert(5), IconState::Charging(20)] {
+            let fill = |p: &[u32]| p.iter().filter(|&&c| [0xFF40_AAFF, 0xFFF0_3A3A, 0xFF43_C05A].contains(&c)).count();
+            assert_eq!(fill(&render_pixels(state, 16, false, false)), fill(&render_pixels(state, 16, false, true)), "{state:?}");
+        }
     }
 }

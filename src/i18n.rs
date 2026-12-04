@@ -163,6 +163,10 @@ strings! {
     stats_charge_time, stats_lowest, stats_since,
     stats_chart_group, stats_chart_start, stats_chart_today, stats_chart_empty,
     percent, decimal_separator, duration_days, duration_one_day, duration_short_hours,
+    // updates
+    menu_check_update, menu_update, dlg_check_updates, tray_update_available, tray_updating,
+    notify_update_available, notify_update_hint, notify_up_to_date, notify_up_to_date_text,
+    notify_update_check_failed, notify_update_failed, notify_updated, notify_updated_text,
     // command line
     cli_source_count, cli_scan_summary, cli_watching, cli_no_devices, cli_device_line, cli_estimated, cli_stale,
 }
@@ -344,6 +348,19 @@ pub static EN: Strings = Strings {
     cli_device_line: "{device} via {connection}: {battery}",
     cli_estimated: " (est.)",
     cli_stale: " [not responding]",
+    menu_check_update: "Check for updates",
+    menu_update: "Update to {version}",
+    dlg_check_updates: "Check for updates daily",
+    tray_update_available: "Update available: {version}",
+    tray_updating: "Updating to {version}…",
+    notify_update_available: "Lowtide {version} is available",
+    notify_update_hint: "Right-click the tray icon and choose “Update to {version}”.",
+    notify_up_to_date: "Lowtide is up to date",
+    notify_up_to_date_text: "This is the newest version, {version}.",
+    notify_update_check_failed: "Lowtide: update check failed",
+    notify_update_failed: "Lowtide: update failed",
+    notify_updated: "Lowtide updated",
+    notify_updated_text: "Now running version {version}.",
 };
 
 pub static DE: Strings = Strings {
@@ -523,6 +540,19 @@ pub static DE: Strings = Strings {
     cli_device_line: "{device} über {connection}: {battery}",
     cli_estimated: " (geschätzt)",
     cli_stale: " [antwortet nicht]",
+    menu_check_update: "Auf Updates prüfen",
+    menu_update: "Aktualisieren auf {version}",
+    dlg_check_updates: "Täglich auf Updates prüfen",
+    tray_update_available: "Update verfügbar: {version}",
+    tray_updating: "Aktualisiere auf {version}…",
+    notify_update_available: "Lowtide {version} ist verfügbar",
+    notify_update_hint: "Rechtsklick auf das Tray-Symbol, dann „Aktualisieren auf {version}“ wählen.",
+    notify_up_to_date: "Lowtide ist aktuell",
+    notify_up_to_date_text: "Das ist die neueste Version, {version}.",
+    notify_update_check_failed: "Lowtide: Update-Prüfung fehlgeschlagen",
+    notify_update_failed: "Lowtide: Update fehlgeschlagen",
+    notify_updated: "Lowtide aktualisiert",
+    notify_updated_text: "Jetzt läuft Version {version}.",
 };
 
 /// Schwäbisch, leaning towards the Upper Swabian spoken around Biberach an der
@@ -705,6 +735,19 @@ pub static SWABIAN: Strings = Strings {
     cli_device_line: "{device} über {connection}: {battery}",
     cli_estimated: " (gschätzt)",
     cli_stale: " [geit koi Antwort]",
+    menu_check_update: "Nach ma Update gucka",
+    menu_update: "Update auf {version} drauftua",
+    dlg_check_updates: "Älle Dag nach Updates gucka",
+    tray_update_available: "S git a Update: {version}",
+    tray_updating: "Tuat {version} drauf…",
+    notify_update_available: "Lowtide {version} isch do",
+    notify_update_hint: "Rechtsklick aufs Symbol, no „Update auf {version} drauftua“ nemma.",
+    notify_up_to_date: "Lowtide isch auf em neuschta Stand",
+    notify_up_to_date_text: "Des isch scho de neuscht Version, {version}.",
+    notify_update_check_failed: "Lowtide: S Update-Gucka hot it klappt",
+    notify_update_failed: "Lowtide: S Update hot it klappt",
+    notify_updated: "Lowtide isch nei",
+    notify_updated_text: "Jetzt lauft Version {version}.",
 };
 
 #[cfg(test)]
