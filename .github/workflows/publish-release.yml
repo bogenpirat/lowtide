@@ -48,7 +48,8 @@ jobs:
             echo "::error::Tag v$VERSION already exists."
             exit 1
           fi
-          latest=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sed 's/^v//' | sort -V | tail -n 1)
+          # grep finds nothing before the first release; that must not trip -e/pipefail.
+          latest=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' | { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sed 's/^v//' | sort -V | tail -n 1)
           if [ -n "$latest" ]; then
             highest=$(printf '%s\n%s\n' "$latest" "$VERSION" | sort -V | tail -n 1)
             if [ "$highest" != "$VERSION" ] || [ "$latest" = "$VERSION" ]; then
