@@ -73,7 +73,7 @@ once, as wired. The two paths are matched by the device's unit ID.
 | Action | Result |
 |---|---|
 | **Left-click** the tray icon, or press the hotkey | Show the status popup |
-| **Right-click** the tray icon | *Show battery status*, *Refresh now*, *Mute low-battery alert*, *Check for updates*, *Update to v…* (when there is one), *Statistics…*, *Settings…*, *Quit* |
+| **Right-click** the tray icon | *Show battery status*, *Refresh now*, *Mute low-battery alert*, *Check for updates*, *Update*, *Statistics…*, *Settings…*, *Quit* |
 
 The tray icon shows the lowest charge across your devices:
 
@@ -87,11 +87,13 @@ The tray icon shows the lowest charge across your devices:
 Once a day, Lowtide asks GitHub whether there is a
 [release](https://github.com/bogenpirat/lowtide/releases) newer than the
 running version. If there is, a green arrow appears on the tray icon and the
-menu gets an *Update to v…* entry. Clicking it downloads the new `lowtide.exe`,
-checks it against the release's SHA-256 checksum, puts it in place of the
-running one and restarts Lowtide.
+greyed-out *Update* entry in the menu turns into *Update to v…*. Clicking it
+downloads the new `lowtide.exe`, checks it against the release's SHA-256
+checksum, puts it in place of the running one and restarts Lowtide.
 
-- *Check for updates* in the tray menu checks right away and tells you the result.
+- *Check for updates* in the tray menu only asks GitHub, right away, and tells
+  you the result; it never installs anything. *Update* does that, once a check
+  has found a newer version.
 - Turn off *Check for updates daily* in the settings to stop the automatic
   check; the menu entry keeps working.
 - The folder holding `lowtide.exe` must be writable for your user (so not

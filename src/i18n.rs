@@ -164,7 +164,7 @@ strings! {
     stats_chart_group, stats_chart_start, stats_chart_today, stats_chart_empty,
     percent, decimal_separator, duration_days, duration_one_day, duration_short_hours,
     // updates
-    menu_check_update, menu_update, dlg_check_updates, tray_update_available, tray_updating,
+    menu_check_update, menu_update, menu_update_none, dlg_check_updates, tray_update_available, tray_updating,
     notify_update_available, notify_update_hint, notify_up_to_date, notify_up_to_date_text,
     notify_update_check_failed, notify_update_failed, notify_updated, notify_updated_text,
     // command line
@@ -350,6 +350,7 @@ pub static EN: Strings = Strings {
     cli_stale: " [not responding]",
     menu_check_update: "Check for updates",
     menu_update: "Update to {version}",
+    menu_update_none: "Update",
     dlg_check_updates: "Check for updates daily",
     tray_update_available: "Update available: {version}",
     tray_updating: "Updating to {version}…",
@@ -542,6 +543,7 @@ pub static DE: Strings = Strings {
     cli_stale: " [antwortet nicht]",
     menu_check_update: "Auf Updates prüfen",
     menu_update: "Aktualisieren auf {version}",
+    menu_update_none: "Aktualisieren",
     dlg_check_updates: "Täglich auf Updates prüfen",
     tray_update_available: "Update verfügbar: {version}",
     tray_updating: "Aktualisiere auf {version}…",
@@ -737,6 +739,7 @@ pub static SWABIAN: Strings = Strings {
     cli_stale: " [geit koi Antwort]",
     menu_check_update: "Nach ma Update gucka",
     menu_update: "Update auf {version} drauftua",
+    menu_update_none: "Update drauftua",
     dlg_check_updates: "Älle Dag nach Updates gucka",
     tray_update_available: "S git a Update: {version}",
     tray_updating: "Tuat {version} drauf…",

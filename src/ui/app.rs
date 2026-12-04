@@ -676,11 +676,13 @@ fn show_tray_menu(hwnd: HWND, at: POINT, state: &MenuState) -> usize {
         };
         let _ = AppendMenuW(menu, mute_flags, MENU_MUTE, &HSTRING::from(s.menu_mute));
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-        let update_flags = if state.update_busy == UpdateBusy::Idle { MF_STRING } else { MF_STRING | MF_GRAYED };
-        let _ = AppendMenuW(menu, update_flags, MENU_CHECK_UPDATE, &HSTRING::from(s.menu_check_update));
-        if let Some(tag) = &state.update {
-            let _ = AppendMenuW(menu, update_flags, MENU_UPDATE, &HSTRING::from(fill!(s.menu_update, version = tag)));
-        }
+        // Both update entries are always there, side by side: one only asks
+        // GitHub, the other installs what a check found.
+        let enabled = |on: bool| if on { MF_STRING } else { MF_STRING | MF_GRAYED };
+        let checkable = state.update_busy == UpdateBusy::Idle;
+        let _ = AppendMenuW(menu, enabled(checkable), MENU_CHECK_UPDATE, &HSTRING::from(s.menu_check_update));
+        let (label, installable) = update_entry(state);
+        let _ = AppendMenuW(menu, enabled(installable), MENU_UPDATE, &HSTRING::from(label));
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         let _ = AppendMenuW(menu, MF_STRING, MENU_STATISTICS, &HSTRING::from(s.menu_statistics));
         let _ = AppendMenuW(menu, MF_STRING, MENU_SETTINGS, &HSTRING::from(s.menu_settings));
@@ -701,6 +703,16 @@ fn show_tray_menu(hwnd: HWND, at: POINT, state: &MenuState) -> usize {
         let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
         let _ = DestroyMenu(menu);
         cmd.0 as usize
+    }
+}
+
+/// Label of the "Update" entry and whether it can be clicked: greyed out until a
+/// check has found a newer release, and while a check or install is running.
+fn update_entry(state: &MenuState) -> (String, bool) {
+    let s = t();
+    match &state.update {
+        Some(tag) => (fill!(s.menu_update, version = tag), state.update_busy == UpdateBusy::Idle),
+        None => (s.menu_update_none.to_string(), false),
     }
 }
 
@@ -806,4 +818,28 @@ extern "system" fn main_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LP
         }
     };
     if handled { LRESULT(0) } else { unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) } }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn menu(update: Option<&str>, busy: UpdateBusy) -> MenuState {
+        MenuState { mute: None, update: update.map(str::to_string), update_busy: busy }
+    }
+
+    #[test]
+    fn update_entry_is_greyed_until_an_update_is_found() {
+        assert_eq!(update_entry(&menu(None, UpdateBusy::Idle)), (t().menu_update_none.to_string(), false));
+        assert_eq!(update_entry(&menu(None, UpdateBusy::Checking)), (t().menu_update_none.to_string(), false));
+    }
+
+    #[test]
+    fn update_entry_names_the_version_found() {
+        let label = fill!(t().menu_update, version = "v1.1.0");
+        assert_eq!(update_entry(&menu(Some("v1.1.0"), UpdateBusy::Idle)), (label.clone(), true));
+        // Not twice at once: greyed while a check or the install runs.
+        assert_eq!(update_entry(&menu(Some("v1.1.0"), UpdateBusy::Checking)), (label.clone(), false));
+        assert_eq!(update_entry(&menu(Some("v1.1.0"), UpdateBusy::Installing)), (label, false));
+    }
 }
