@@ -1,6 +1,7 @@
 // Resource IDs shared between app.rc and src/ui/settings.rs (module `ids`). Keep both in sync.
 #define IDI_APP                 1
 #define IDD_SETTINGS            100
+#define IDD_DEVICE_PAGE         102
 
 #define IDC_THRESHOLD           1001
 #define IDC_THRESHOLD_SPIN      1002
@@ -41,6 +42,13 @@
 
 #define IDC_PREVIEW             1300
 #define IDC_APPLY               1301
+
+// Device tabs and their page
+#define IDC_DEVICE_TABS         1500
+#define IDC_DEV_ENABLED         1501
+#define IDC_DEV_REMOVE          1502
+#define IDC_DEV_NAME            1503
+#define IDC_L_DEV_NAME          1504
 
 // Static labels, so they can be translated at runtime
 #define IDC_L_GENERAL           1401

@@ -4,10 +4,10 @@
 
 # Lowtide
 
-**Know your wireless mouse is running low before it dies on you.**
+**Know your wireless mouse or keyboard is running low before it dies on you.**
 
 A tiny Windows tray app that shows a click-through overlay when a peripheral's
-battery drops below a threshold.
+battery drops below a threshold. Every device gets its own threshold and alert.
 
 [![Release](https://img.shields.io/github/v/release/bogenpirat/lowtide?style=flat-square&color=40aaff)](https://github.com/bogenpirat/lowtide/releases/latest)
 [![Build](https://img.shields.io/github/actions/workflow/status/bogenpirat/lowtide/release.yml?style=flat-square&label=build)](https://github.com/bogenpirat/lowtide/actions/workflows/release.yml)
@@ -24,8 +24,9 @@ battery drops below a threshold.
 
 ---
 
-When a device drops below the threshold, Lowtide shows a **click-through
-overlay** in a corner of your primary monitor. The overlay never takes focus,
+When a device drops below its threshold, Lowtide shows a **click-through
+overlay** in a corner of your primary monitor. Several low devices get one
+overlay each, stacked so they never overlap. The overlay never takes focus,
 never shows up in Alt-Tab, and your mouse passes straight through it. Press a
 hotkey (default <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd>)
 to see a short status popup with charge, charging state, connection and
@@ -39,10 +40,16 @@ firmware.
 | 🪶 **Near-zero idle cost** | About 12 MB working set, 2 threads, and no timers or polling loops between checks. |
 | ⚡ **Event-driven** | Battery events are pushed by the device and handled immediately. A fallback check runs every 60 s (configurable). |
 | 🖱️ **Never in the way** | Overlays are click-through, never steal focus and stay out of Alt-Tab. |
+| 🎛️ **Per device** | Each device has its own threshold, alert style and on/off switch. |
 | 🎨 **Fully styleable** | Position, font, colours, opacity, padding, corner radius and message text. |
 | 🌍 **Multilingual** | English, German and Swabian. |
 
 ## 🖱️ Supported devices
+
+Lowtide reads batteries in three ways. All devices show up together, and each
+one is listed once even when it is reachable in more than one way.
+
+### Logitech (HID++)
 
 Lowtide talks Logitech **HID++ 2.0** directly over USB. It does not keep a
 product-ID list: it probes every Logitech HID++ interface, so it works over a
@@ -56,6 +63,31 @@ receiver (LIGHTSPEED, Unifying, Bolt) and over a cable alike.
 
 A mouse that is cabled and paired to a receiver at the same time is shown
 once, as wired. The two paths are matched by the device's unit ID.
+
+### 2.4 GHz keyboard dongles
+
+Some keyboards ship with a 2.4 GHz dongle that answers a vendor battery query
+(command `0x20`) on its raw-HID interface. This is not a standard, so Lowtide
+only talks to dongles it knows by vendor and product ID. It never writes to any
+other device, since the same interface is used by QMK/VIA keyboards for other
+purposes.
+
+| Device | Connection | Status |
+|---|---|---|
+| AULA S75 Pro | Dongle `05AC:024F` | 🧪 Covered by a simulator; awaiting a test on real hardware. |
+| AULA S75 Pro | USB cable `0C45:800A` | 🧪 Shown as charging, with the last level read over the dongle. The keyboard reports no level over the cable. |
+| AULA F108 Pro, AJAZZ AF82 and other keyboards on the same dongle | Dongle `05AC:024F` | 🤞 Reported to use the same query; should work. |
+
+A keyboard that is asleep doesn't answer. Lowtide then keeps the last level and
+marks it as stale. The dongle reports no charging state.
+
+### Bluetooth
+
+Bluetooth devices that use the standard **Battery Service** (headsets, mice,
+keyboards, controllers) are read from what Windows already knows, without
+talking to the device. That is the same percentage Windows Settings shows. A
+device is listed once it has been connected while Lowtide runs; when it
+disconnects, its last level stays, marked as stale.
 
 > [!TIP]
 > Got a device that isn't listed? Run `lowtide.exe --probe` to see what
@@ -154,7 +186,7 @@ in. The history is recorded whenever Lowtide runs (see
 |---|---|
 | `--probe` | Scan once, print all devices as JSON, and exit. Use this to check new hardware. |
 | `--watch [seconds]` | Run the monitor and print every update (events and polls) live. |
-| `--simulate N` | Use a fake device at N % to try out overlays and settings. |
+| `--simulate N[,M…]` | Use fake devices at N %, M %, … to try out overlays and settings. Simulated devices are never saved. |
 | `--settings` | Open the settings dialog (of the running instance, if there is one). |
 | `--statistics` | Open the statistics window (of the running instance, if there is one). |
 
@@ -165,16 +197,35 @@ the running instance.
 
 *Settings…* (or `lowtide.exe --settings`) opens a native dialog for:
 
-- threshold, whether to alert while charging, and the check interval
-- hotkey
+- the check interval, hotkey and language
 - **Start with Windows**
 - **Check for updates daily**
-- language
-- for each overlay: position (9 anchors), margin or offset, popup duration,
-  font, text and background colour, opacity, padding and corner radius
-- optionally, **fade in** the alert as the charge drops (see below)
+- the status popup: position (9 anchors), offset, duration, font, text and
+  background colour, opacity, padding and corner radius
+- the low-battery alert, **one tab per device** (see below)
 
-**Preview** shows both overlays with the unsaved settings.
+**Preview** shows the alerts of all tracked devices and the status popup with
+the unsaved settings.
+
+### Per-device settings
+
+Every device Lowtide has seen gets a tab, connected devices first. Each tab has:
+
+- **Track this device**: switch it off to silence the device. It then raises no
+  alert and is left out of the status popup, tray icon and tooltip. Its charge
+  is still recorded, so the statistics keep working.
+- a **name** of your own, used everywhere instead of the one the device
+  reports
+- the threshold, and whether to alert while charging
+- the alert itself: message, position, margin, font, colours, opacity,
+  padding, corner radius and **fade-in** (see below)
+
+The last tab, *Defaults*, holds the settings a device gets the first time it
+shows up. A tab of a device that isn't connected has a *Remove device*
+button. Removing it forgets its settings, but its history is kept.
+
+Alerts at the same position are stacked: from the top down for top positions,
+from the bottom up for bottom positions, and centred as a group otherwise.
 
 ### Fade-in
 
@@ -187,8 +238,8 @@ more opaque as the battery runs down:
 
 The opacity can only rise as the charge falls: the end opacity must be at least
 the start opacity, and the end charge must be below the threshold. The fade
-scales the whole overlay, on top of its text and background opacity. With
-several low devices, the lowest charge counts.
+scales the whole overlay, on top of its text and background opacity. Each
+device's alert fades with its own charge.
 
 For example, threshold 15 %, opacity from 20 % to 100 %, end charge 5 %: the
 alert is at 28 % opacity at 14 % charge, 60 % at 10 % and fully visible from 5 %.
@@ -201,6 +252,8 @@ All percentages are 0–100. The settings live in
 
 ```toml
 language = "auto"   # auto, en, de, swabian
+# threshold_percent, suppress_while_charging and [alert] are the settings for
+# new devices; each device then has its own copy under [devices]
 threshold_percent = 15
 suppress_while_charging = true
 hotkey = "Ctrl+Alt+Shift+B"   # empty disables it; Win is allowed here
@@ -236,6 +289,16 @@ margin = 24
 offset = [0, 0]
 duration_ms = 2500
 # [info.style] takes the same keys as [alert.style]
+
+# One table per device, keyed "<source>:<device key>"; added automatically
+[devices."rf-dongle:05ac:024f"]
+name = "AULA S75 Pro"   # as the device reports it
+display_name = ""       # your own name; empty = use name
+enabled = true          # false: no alert, not in popup or tray; still recorded
+threshold_percent = 15
+suppress_while_charging = true
+# [devices."…".alert], [devices."…".alert.style] and [devices."…".alert.fade]
+# take the same keys as [alert], [alert.style] and [alert.fade]
 ```
 
 </details>
@@ -247,7 +310,7 @@ Every change of a device's charge or charging state is appended to
 
 ```text
 unix_secs,device,percent,state,estimated,name
-1763560000,logitech_hidpp:unit:1A2B3C4D,84,d,0,PRO 2 LIGHTSPEED
+1763560000,logitech-hidpp:unit:1A2B3C4D,84,d,0,PRO 2 LIGHTSPEED
 ```
 
 `state` is `d` (on battery), `c` (charging or on external power) or `f`
@@ -272,6 +335,8 @@ same `{placeholders}`. To add a language, add a table and a `Language` variant.
 
 ## 🔧 How it works
 
+- **`src/sources/hid`**: HID enumeration and overlapped I/O shared by the USB
+  sources.
 - **`src/sources/logitech_hidpp`**: HID++ over Win32 overlapped I/O.
   - Each HID handle keeps one read armed. The monitor thread sleeps in a
     single `WaitForMultipleObjects` on those reads plus a wake event, so
@@ -280,12 +345,18 @@ same `{placeholders}`. To add a language, add a table and a `Language` variant.
   - Receivers answer "no device in this slot" with HID++ 1.0 short reports.
     Windows delivers these only to the short collection, so requests listen
     on both collections.
+- **`src/sources/rf_dongle`**: the 2.4 GHz dongle query. Models are a table in
+  `models.rs`, so another keyboard on a known protocol is one entry there.
+- **`src/sources/bluetooth`**: reads the battery level Windows keeps as a
+  device property (`SetupDiGetDevicePropertyW`) and groups a device's
+  Bluetooth nodes by container ID.
 - **`src/monitor.rs`**: the source-agnostic loop. It runs scheduled polls,
   rescans after plug and unplug (rate-limited), and publishes snapshots.
 - **`src/history.rs`, `src/stats.rs`**: the battery history file, and the
   statistics computed from it (plain Rust, no Win32, unit-tested).
 - **`src/ui`**: a hidden top-level window (tray, hotkey, device and display
-  changes) plus two layered overlay windows.
+  changes) plus layered overlay windows: one per low device, and the status
+  popup.
   - The overlays are drawn with Direct2D (software target) and DirectWrite
     into a premultiplied DIB, then handed to the compositor with
     `UpdateLayeredWindow`. They are redrawn only when their content changes.
@@ -309,6 +380,10 @@ The UI, alert logic and config need no changes.
   Borderless/windowed fullscreen works.
 - `0x1001` devices (G903) report voltage, not charge, so their percentage is
   an estimate. It is shown with a `~` in the status popup.
+- 2.4 GHz dongles and Bluetooth report no charging state, so "don't alert
+  while charging" only helps there when the device is also on a known cable.
+- A Bluetooth device's level is only as fresh as Windows keeps it; Windows
+  updates it when the device reports a change.
 
 ## 🛠️ Building
 

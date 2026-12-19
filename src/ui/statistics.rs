@@ -31,6 +31,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::settings::{send, set_app_icon, set_text};
+use crate::config::Config;
 use crate::history::{device_key, Sample, SampleState};
 use crate::i18n::{fill, t};
 use crate::model::Snapshot;
@@ -70,17 +71,24 @@ pub struct Input {
     pub reports: Vec<DeviceReport>,
     /// Devices answering right now (`source:key`).
     pub connected: Vec<String>,
-    pub threshold: u8,
     pub now: i64,
 }
 
 impl Input {
-    pub fn build(samples: &[Sample], snap: &Snapshot, threshold: u8) -> Input {
+    /// Every device in the history, switched off or not, with its own
+    /// threshold and chosen name.
+    pub fn build(samples: &[Sample], snap: &Snapshot, cfg: &Config) -> Input {
         let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+        let mut reports = stats::reports(samples, now, &|key| cfg.device(key).threshold_percent, &local_day);
+        for r in &mut reports {
+            if let Some(dc) = cfg.devices.get(&r.device) {
+                r.name = dc.label(&r.name).to_string();
+            }
+        }
+        reports.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.device.cmp(&b.device)));
         Input {
-            reports: stats::reports(samples, now, threshold, &local_day),
+            reports,
             connected: snap.devices.iter().filter(|d| !d.stale).map(|d| device_key(&d.id)).collect(),
-            threshold,
             now,
         }
     }
@@ -407,7 +415,7 @@ fn render(hwnd: HWND, state: &mut State) {
     let lines = match state.report() {
         Some(r) => {
             let connected = state.input.connected.contains(&r.device);
-            device_lines(&r.stats, connected, state.input.threshold, state.input.now)
+            device_lines(&r.stats, connected, r.threshold, state.input.now)
         }
         None => vec![(ids::CURRENT, t().stats_no_history.to_string())],
     };

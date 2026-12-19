@@ -35,6 +35,15 @@ impl HidppError {
     }
 }
 
+impl From<crate::sources::hid::HidError> for HidppError {
+    fn from(e: crate::sources::hid::HidError) -> Self {
+        match e {
+            crate::sources::hid::HidError::Timeout => HidppError::Timeout,
+            crate::sources::hid::HidError::Io(e) => HidppError::Io(e),
+        }
+    }
+}
+
 impl fmt::Display for HidppError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

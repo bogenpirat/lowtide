@@ -11,116 +11,128 @@ IDI_APP ICON "lowtide.ico"
 
 // Texts here are the English fallback; settings.rs replaces them at runtime
 // with the active language (every translatable label has an id for that).
-IDD_SETTINGS DIALOGEX 0, 0, 340, 397
+IDD_SETTINGS DIALOGEX 0, 0, 340, 449
 STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
 EXSTYLE WS_EX_APPWINDOW
 CAPTION "Lowtide settings"
 FONT 9, "Segoe UI", 400, 0, 0x1
 BEGIN
-    GROUPBOX        "General", IDC_L_GENERAL, 7, 7, 326, 89
-    LTEXT           "Alert when charge drops below", IDC_L_THRESHOLD, 15, 21, 112, 8
-    EDITTEXT        IDC_THRESHOLD, 130, 19, 36, 12, ES_NUMBER
-    CONTROL         "", IDC_THRESHOLD_SPIN, UPDOWN_CLASS, SPIN_STYLE, 0, 0, 0, 0
-    LTEXT           "%", -1, 170, 21, 10, 8
-    AUTOCHECKBOX    "Don't alert while charging", IDC_SUPPRESS, 190, 20, 136, 10
-    LTEXT           "Check battery every", IDC_L_POLL, 15, 38, 112, 8
-    EDITTEXT        IDC_POLL, 130, 36, 36, 12, ES_NUMBER
+    GROUPBOX        "General", IDC_L_GENERAL, 7, 7, 326, 70
+    LTEXT           "Check battery every", IDC_L_POLL, 15, 21, 112, 8
+    EDITTEXT        IDC_POLL, 130, 19, 36, 12, ES_NUMBER
     CONTROL         "", IDC_POLL_SPIN, UPDOWN_CLASS, SPIN_STYLE, 0, 0, 0, 0
-    LTEXT           "seconds", IDC_L_SECONDS, 170, 38, 50, 8
-    LTEXT           "Status hotkey", IDC_L_HOTKEY, 15, 55, 112, 8
-    CONTROL         "", IDC_HOTKEY, HOTKEY_CLASS, WS_BORDER | WS_TABSTOP, 130, 53, 90, 13
-    AUTOCHECKBOX    "Check for updates daily", IDC_UPDATES, 230, 37, 100, 10
-    AUTOCHECKBOX    "Start with Windows", IDC_AUTOSTART, 230, 54, 96, 10
-    LTEXT           "Language", IDC_L_LANGUAGE, 15, 74, 112, 8
-    COMBOBOX        IDC_LANGUAGE, 130, 72, 130, 100, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "seconds", IDC_L_SECONDS, 170, 21, 50, 8
+    AUTOCHECKBOX    "Check for updates daily", IDC_UPDATES, 230, 20, 100, 10
+    LTEXT           "Status hotkey", IDC_L_HOTKEY, 15, 38, 112, 8
+    CONTROL         "", IDC_HOTKEY, HOTKEY_CLASS, WS_BORDER | WS_TABSTOP, 130, 36, 90, 13
+    AUTOCHECKBOX    "Start with Windows", IDC_AUTOSTART, 230, 37, 96, 10
+    LTEXT           "Language", IDC_L_LANGUAGE, 15, 57, 112, 8
+    COMBOBOX        IDC_LANGUAGE, 130, 55, 130, 100, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
 
-    GROUPBOX        "Low-battery alert", IDC_L_ALERT_GROUP, 7, 101, 326, 154
-    LTEXT           "Message", IDC_L_MESSAGE, 15, 115, 45, 8
-    EDITTEXT        IDC_ALERT_MSG, 62, 113, 264, 12, ES_AUTOHSCROLL
-    LTEXT           "Placeholders: {device}  {percent}  {status}.  One line per low device.", IDC_L_PLACEHOLDERS, 62, 128, 264, 8, WS_DISABLED
-    LTEXT           "Position", IDC_L_ALERT_POSITION, 15, 144, 45, 8
-    COMBOBOX        IDC_ALERT_ANCHOR, 62, 142, 96, 120, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    LTEXT           "Margin", IDC_L_ALERT_MARGIN, 190, 144, 54, 8
-    EDITTEXT        IDC_ALERT_MARGIN, 246, 142, 34, 12
-    CONTROL         "", IDC_ALERT_MARGIN_SPIN, UPDOWN_CLASS, SPIN_STYLE, 0, 0, 0, 0
-    LTEXT           "px", -1, 284, 144, 12, 8
-    PUSHBUTTON      "F&ont...", IDC_ALERT_STYLE + 0, 15, 160, 50, 14
-    LTEXT           "", IDC_ALERT_STYLE + 1, 70, 163, 256, 8
-    LTEXT           "Text color", IDC_ALERT_STYLE + 12, 15, 182, 52, 8
-    CONTROL         "", IDC_ALERT_STYLE + 2, "Button", BS_OWNERDRAW | WS_TABSTOP, 68, 179, 26, 14
-    LTEXT           "Opacity", IDC_ALERT_STYLE + 13, 98, 182, 36, 8
-    EDITTEXT        IDC_ALERT_STYLE + 3, 135, 180, 30, 12, ES_NUMBER
-    CONTROL         "", IDC_ALERT_STYLE + 4, UPDOWN_CLASS, SPIN_STYLE, 0, 0, 0, 0
-    LTEXT           "%", -1, 168, 182, 8, 8
-    LTEXT           "Padding", IDC_ALERT_STYLE + 14, 190, 182, 54, 8
-    EDITTEXT        IDC_ALERT_STYLE + 8, 246, 180, 34, 12, ES_NUMBER
-    CONTROL         "", IDC_ALERT_STYLE + 9, UPDOWN_CLASS, SPIN_STYLE, 0, 0, 0, 0
-    LTEXT           "Background", IDC_ALERT_STYLE + 15, 15, 200, 52, 8
-    CONTROL         "", IDC_ALERT_STYLE + 5, "Button", BS_OWNERDRAW | WS_TABSTOP, 68, 197, 26, 14
-    LTEXT           "Opacity", IDC_ALERT_STYLE + 16, 98, 200, 36, 8
-    EDITTEXT        IDC_ALERT_STYLE + 6, 135, 198, 30, 12, ES_NUMBER
-    CONTROL         "", IDC_ALERT_STYLE + 7, UPDOWN_CLASS, SPIN_STYLE, 0, 0, 0, 0
-    LTEXT           "%", -1, 168, 200, 8, 8
-    LTEXT           "Corner radius", IDC_ALERT_STYLE + 17, 190, 200, 54, 8
-    EDITTEXT        IDC_ALERT_STYLE + 10, 246, 198, 34, 12, ES_NUMBER
-    CONTROL         "", IDC_ALERT_STYLE + 11, UPDOWN_CLASS, SPIN_STYLE, 0, 0, 0, 0
+    // One tab per device; the page (IDD_DEVICE_PAGE) is placed inside it at runtime.
+    LTEXT           "Low-battery alert", IDC_L_ALERT_GROUP, 7, 83, 326, 8
+    CONTROL         "", IDC_DEVICE_TABS, "SysTabControl32", WS_TABSTOP | WS_CLIPSIBLINGS, 7, 93, 326, 214
 
-    AUTOCHECKBOX    "Fade in as the charge drops", IDC_FADE, 15, 217, 170, 10
-    LTEXT           "down to", IDC_L_FADE_DOWN_TO, 190, 218, 54, 8
-    EDITTEXT        IDC_FADE_CHARGE, 246, 216, 34, 12, ES_NUMBER
-    CONTROL         "", IDC_FADE_CHARGE_SPIN, UPDOWN_CLASS, SPIN_STYLE, 0, 0, 0, 0
-    LTEXT           "% charge", IDC_L_FADE_CHARGE_UNIT, 284, 218, 42, 8
-    LTEXT           "Opacity from", IDC_L_FADE_FROM, 27, 236, 106, 8
-    EDITTEXT        IDC_FADE_START, 135, 234, 30, 12, ES_NUMBER
-    CONTROL         "", IDC_FADE_START_SPIN, UPDOWN_CLASS, SPIN_STYLE, 0, 0, 0, 0
-    LTEXT           "%", IDC_L_FADE_START_UNIT, 168, 236, 8, 8
-    LTEXT           "to", IDC_L_FADE_TO, 190, 236, 54, 8
-    EDITTEXT        IDC_FADE_END, 246, 234, 34, 12, ES_NUMBER
-    CONTROL         "", IDC_FADE_END_SPIN, UPDOWN_CLASS, SPIN_STYLE, 0, 0, 0, 0
-    LTEXT           "%", IDC_L_FADE_END_UNIT, 284, 236, 8, 8
-
-    GROUPBOX        "Status popup (hotkey)", IDC_L_INFO_GROUP, 7, 261, 326, 106
-    LTEXT           "Position", IDC_L_INFO_POSITION, 15, 276, 45, 8
-    COMBOBOX        IDC_INFO_ANCHOR, 62, 274, 96, 120, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    LTEXT           "Margin", IDC_L_INFO_MARGIN, 190, 276, 54, 8
-    EDITTEXT        IDC_INFO_MARGIN, 246, 274, 34, 12
+    GROUPBOX        "Status popup (hotkey)", IDC_L_INFO_GROUP, 7, 313, 326, 106
+    LTEXT           "Position", IDC_L_INFO_POSITION, 15, 328, 45, 8
+    COMBOBOX        IDC_INFO_ANCHOR, 62, 326, 96, 120, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "Margin", IDC_L_INFO_MARGIN, 190, 328, 54, 8
+    EDITTEXT        IDC_INFO_MARGIN, 246, 326, 34, 12
     CONTROL         "", IDC_INFO_MARGIN_SPIN, UPDOWN_CLASS, SPIN_STYLE, 0, 0, 0, 0
-    LTEXT           "px", -1, 284, 276, 12, 8
-    LTEXT           "Offset X", IDC_L_OFFSET_X, 15, 294, 45, 8
-    EDITTEXT        IDC_INFO_OFFX, 62, 292, 34, 12
+    LTEXT           "px", -1, 284, 328, 12, 8
+    LTEXT           "Offset X", IDC_L_OFFSET_X, 15, 346, 45, 8
+    EDITTEXT        IDC_INFO_OFFX, 62, 344, 34, 12
     CONTROL         "", IDC_INFO_OFFX_SPIN, UPDOWN_CLASS, SPIN_STYLE, 0, 0, 0, 0
-    LTEXT           "Y", -1, 108, 294, 10, 8
-    EDITTEXT        IDC_INFO_OFFY, 135, 292, 30, 12
+    LTEXT           "Y", -1, 108, 346, 10, 8
+    EDITTEXT        IDC_INFO_OFFY, 135, 344, 30, 12
     CONTROL         "", IDC_INFO_OFFY_SPIN, UPDOWN_CLASS, SPIN_STYLE, 0, 0, 0, 0
-    LTEXT           "Show for", IDC_L_SHOW_FOR, 190, 294, 54, 8
-    EDITTEXT        IDC_INFO_DURATION, 246, 292, 40, 12, ES_NUMBER
+    LTEXT           "Show for", IDC_L_SHOW_FOR, 190, 346, 54, 8
+    EDITTEXT        IDC_INFO_DURATION, 246, 344, 40, 12, ES_NUMBER
     CONTROL         "", IDC_INFO_DURATION_SPIN, UPDOWN_CLASS, SPIN_STYLE, 0, 0, 0, 0
-    LTEXT           "ms", -1, 290, 294, 12, 8
-    PUSHBUTTON      "Fo&nt...", IDC_INFO_STYLE + 0, 15, 310, 50, 14
-    LTEXT           "", IDC_INFO_STYLE + 1, 70, 313, 256, 8
-    LTEXT           "Text color", IDC_INFO_STYLE + 12, 15, 332, 52, 8
-    CONTROL         "", IDC_INFO_STYLE + 2, "Button", BS_OWNERDRAW | WS_TABSTOP, 68, 329, 26, 14
-    LTEXT           "Opacity", IDC_INFO_STYLE + 13, 98, 332, 36, 8
-    EDITTEXT        IDC_INFO_STYLE + 3, 135, 330, 30, 12, ES_NUMBER
+    LTEXT           "ms", -1, 290, 346, 12, 8
+    PUSHBUTTON      "Fo&nt...", IDC_INFO_STYLE + 0, 15, 362, 50, 14
+    LTEXT           "", IDC_INFO_STYLE + 1, 70, 365, 256, 8
+    LTEXT           "Text color", IDC_INFO_STYLE + 12, 15, 384, 52, 8
+    CONTROL         "", IDC_INFO_STYLE + 2, "Button", BS_OWNERDRAW | WS_TABSTOP, 68, 381, 26, 14
+    LTEXT           "Opacity", IDC_INFO_STYLE + 13, 98, 384, 36, 8
+    EDITTEXT        IDC_INFO_STYLE + 3, 135, 382, 30, 12, ES_NUMBER
     CONTROL         "", IDC_INFO_STYLE + 4, UPDOWN_CLASS, SPIN_STYLE, 0, 0, 0, 0
-    LTEXT           "%", -1, 168, 332, 8, 8
-    LTEXT           "Padding", IDC_INFO_STYLE + 14, 190, 332, 54, 8
-    EDITTEXT        IDC_INFO_STYLE + 8, 246, 330, 34, 12, ES_NUMBER
+    LTEXT           "%", -1, 168, 384, 8, 8
+    LTEXT           "Padding", IDC_INFO_STYLE + 14, 190, 384, 54, 8
+    EDITTEXT        IDC_INFO_STYLE + 8, 246, 382, 34, 12, ES_NUMBER
     CONTROL         "", IDC_INFO_STYLE + 9, UPDOWN_CLASS, SPIN_STYLE, 0, 0, 0, 0
-    LTEXT           "Background", IDC_INFO_STYLE + 15, 15, 350, 52, 8
-    CONTROL         "", IDC_INFO_STYLE + 5, "Button", BS_OWNERDRAW | WS_TABSTOP, 68, 347, 26, 14
-    LTEXT           "Opacity", IDC_INFO_STYLE + 16, 98, 350, 36, 8
-    EDITTEXT        IDC_INFO_STYLE + 6, 135, 348, 30, 12, ES_NUMBER
+    LTEXT           "Background", IDC_INFO_STYLE + 15, 15, 402, 52, 8
+    CONTROL         "", IDC_INFO_STYLE + 5, "Button", BS_OWNERDRAW | WS_TABSTOP, 68, 399, 26, 14
+    LTEXT           "Opacity", IDC_INFO_STYLE + 16, 98, 402, 36, 8
+    EDITTEXT        IDC_INFO_STYLE + 6, 135, 400, 30, 12, ES_NUMBER
     CONTROL         "", IDC_INFO_STYLE + 7, UPDOWN_CLASS, SPIN_STYLE, 0, 0, 0, 0
-    LTEXT           "%", -1, 168, 350, 8, 8
-    LTEXT           "Corner radius", IDC_INFO_STYLE + 17, 190, 350, 54, 8
-    EDITTEXT        IDC_INFO_STYLE + 10, 246, 348, 34, 12, ES_NUMBER
+    LTEXT           "%", -1, 168, 402, 8, 8
+    LTEXT           "Corner radius", IDC_INFO_STYLE + 17, 190, 402, 54, 8
+    EDITTEXT        IDC_INFO_STYLE + 10, 246, 400, 34, 12, ES_NUMBER
     CONTROL         "", IDC_INFO_STYLE + 11, UPDOWN_CLASS, SPIN_STYLE, 0, 0, 0, 0
 
-    PUSHBUTTON      "&Preview", IDC_PREVIEW, 7, 375, 60, 14
-    DEFPUSHBUTTON   "OK", IDOK, 163, 375, 54, 14
-    PUSHBUTTON      "Cancel", IDCANCEL, 221, 375, 54, 14
-    PUSHBUTTON      "&Apply", IDC_APPLY, 279, 375, 54, 14
+    PUSHBUTTON      "&Preview", IDC_PREVIEW, 7, 427, 60, 14
+    DEFPUSHBUTTON   "OK", IDOK, 163, 427, 54, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 221, 427, 54, 14
+    PUSHBUTTON      "&Apply", IDC_APPLY, 279, 427, 54, 14
+END
+
+// Settings of one device, shown inside the tab control of IDD_SETTINGS.
+IDD_DEVICE_PAGE DIALOGEX 0, 0, 318, 194
+STYLE DS_SETFONT | DS_CONTROL | WS_CHILD
+FONT 9, "Segoe UI", 400, 0, 0x1
+BEGIN
+    AUTOCHECKBOX    "Track this device", IDC_DEV_ENABLED, 4, 6, 200, 10
+    PUSHBUTTON      "&Remove device", IDC_DEV_REMOVE, 237, 4, 78, 14
+    LTEXT           "Name", IDC_L_DEV_NAME, 4, 24, 45, 8
+    EDITTEXT        IDC_DEV_NAME, 51, 22, 180, 12, ES_AUTOHSCROLL
+    LTEXT           "Alert when charge drops below", IDC_L_THRESHOLD, 4, 41, 112, 8
+    EDITTEXT        IDC_THRESHOLD, 119, 39, 36, 12, ES_NUMBER
+    CONTROL         "", IDC_THRESHOLD_SPIN, UPDOWN_CLASS, SPIN_STYLE, 0, 0, 0, 0
+    LTEXT           "%", -1, 159, 41, 10, 8
+    AUTOCHECKBOX    "Don't alert while charging", IDC_SUPPRESS, 179, 40, 136, 10
+    LTEXT           "Message", IDC_L_MESSAGE, 4, 59, 45, 8
+    EDITTEXT        IDC_ALERT_MSG, 51, 57, 264, 12, ES_AUTOHSCROLL
+    LTEXT           "Placeholders: {device}  {percent}  {status}.  One line per low device.", IDC_L_PLACEHOLDERS, 51, 72, 264, 8, WS_DISABLED
+    LTEXT           "Position", IDC_L_ALERT_POSITION, 4, 88, 45, 8
+    COMBOBOX        IDC_ALERT_ANCHOR, 51, 86, 96, 120, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT           "Margin", IDC_L_ALERT_MARGIN, 179, 88, 54, 8
+    EDITTEXT        IDC_ALERT_MARGIN, 235, 86, 34, 12
+    CONTROL         "", IDC_ALERT_MARGIN_SPIN, UPDOWN_CLASS, SPIN_STYLE, 0, 0, 0, 0
+    LTEXT           "px", -1, 273, 88, 12, 8
+    PUSHBUTTON      "F&ont...", IDC_ALERT_STYLE + 0, 4, 104, 50, 14
+    LTEXT           "", IDC_ALERT_STYLE + 1, 59, 107, 256, 8
+    LTEXT           "Text color", IDC_ALERT_STYLE + 12, 4, 126, 52, 8
+    CONTROL         "", IDC_ALERT_STYLE + 2, "Button", BS_OWNERDRAW | WS_TABSTOP, 57, 123, 26, 14
+    LTEXT           "Opacity", IDC_ALERT_STYLE + 13, 87, 126, 36, 8
+    EDITTEXT        IDC_ALERT_STYLE + 3, 124, 124, 30, 12, ES_NUMBER
+    CONTROL         "", IDC_ALERT_STYLE + 4, UPDOWN_CLASS, SPIN_STYLE, 0, 0, 0, 0
+    LTEXT           "%", -1, 157, 126, 8, 8
+    LTEXT           "Padding", IDC_ALERT_STYLE + 14, 179, 126, 54, 8
+    EDITTEXT        IDC_ALERT_STYLE + 8, 235, 124, 34, 12, ES_NUMBER
+    CONTROL         "", IDC_ALERT_STYLE + 9, UPDOWN_CLASS, SPIN_STYLE, 0, 0, 0, 0
+    LTEXT           "Background", IDC_ALERT_STYLE + 15, 4, 144, 52, 8
+    CONTROL         "", IDC_ALERT_STYLE + 5, "Button", BS_OWNERDRAW | WS_TABSTOP, 57, 141, 26, 14
+    LTEXT           "Opacity", IDC_ALERT_STYLE + 16, 87, 144, 36, 8
+    EDITTEXT        IDC_ALERT_STYLE + 6, 124, 142, 30, 12, ES_NUMBER
+    CONTROL         "", IDC_ALERT_STYLE + 7, UPDOWN_CLASS, SPIN_STYLE, 0, 0, 0, 0
+    LTEXT           "%", -1, 157, 144, 8, 8
+    LTEXT           "Corner radius", IDC_ALERT_STYLE + 17, 179, 144, 54, 8
+    EDITTEXT        IDC_ALERT_STYLE + 10, 235, 142, 34, 12, ES_NUMBER
+    CONTROL         "", IDC_ALERT_STYLE + 11, UPDOWN_CLASS, SPIN_STYLE, 0, 0, 0, 0
+    AUTOCHECKBOX    "Fade in as the charge drops", IDC_FADE, 4, 161, 170, 10
+    LTEXT           "down to", IDC_L_FADE_DOWN_TO, 179, 162, 54, 8
+    EDITTEXT        IDC_FADE_CHARGE, 235, 160, 34, 12, ES_NUMBER
+    CONTROL         "", IDC_FADE_CHARGE_SPIN, UPDOWN_CLASS, SPIN_STYLE, 0, 0, 0, 0
+    LTEXT           "% charge", IDC_L_FADE_CHARGE_UNIT, 273, 162, 42, 8
+    LTEXT           "Opacity from", IDC_L_FADE_FROM, 16, 180, 106, 8
+    EDITTEXT        IDC_FADE_START, 124, 178, 30, 12, ES_NUMBER
+    CONTROL         "", IDC_FADE_START_SPIN, UPDOWN_CLASS, SPIN_STYLE, 0, 0, 0, 0
+    LTEXT           "%", IDC_L_FADE_START_UNIT, 157, 180, 8, 8
+    LTEXT           "to", IDC_L_FADE_TO, 179, 180, 54, 8
+    EDITTEXT        IDC_FADE_END, 235, 178, 34, 12, ES_NUMBER
+    CONTROL         "", IDC_FADE_END_SPIN, UPDOWN_CLASS, SPIN_STYLE, 0, 0, 0, 0
+    LTEXT           "%", IDC_L_FADE_END_UNIT, 273, 180, 8, 8
 END
 
 // Modeless, so it can stay open; statistics.rs fills in and translates all text.

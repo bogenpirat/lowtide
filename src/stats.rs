@@ -134,11 +134,19 @@ pub struct DeviceReport {
     /// `source:key`, as in the history.
     pub device: String,
     pub name: String,
+    /// The device's alert threshold the forecast counts down to.
+    pub threshold: u8,
     pub stats: DeviceStats,
 }
 
-/// Statistics for every device in the history, sorted by name.
-pub fn reports(samples: &[Sample], now: i64, threshold: u8, local_day: &dyn Fn(i64) -> i64) -> Vec<DeviceReport> {
+/// Statistics for every device in the history, sorted by name. `threshold`
+/// gives each device's alert threshold by its `source:key`.
+pub fn reports(
+    samples: &[Sample],
+    now: i64,
+    threshold: &dyn Fn(&str) -> u8,
+    local_day: &dyn Fn(i64) -> i64,
+) -> Vec<DeviceReport> {
     let mut by_device: BTreeMap<&str, Vec<&Sample>> = BTreeMap::new();
     for s in samples {
         by_device.entry(&s.device).or_default().push(s);
@@ -146,9 +154,10 @@ pub fn reports(samples: &[Sample], now: i64, threshold: u8, local_day: &dyn Fn(i
     let mut out: Vec<DeviceReport> = by_device
         .into_iter()
         .filter_map(|(device, samples)| {
+            let threshold = threshold(device);
             let stats = analyze(&samples, now, threshold, local_day)?;
             let name = samples.iter().max_by_key(|s| s.at).map(|s| s.name.clone()).unwrap_or_default();
-            Some(DeviceReport { device: device.to_string(), name, stats })
+            Some(DeviceReport { device: device.to_string(), name, threshold, stats })
         })
         .collect();
     out.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.device.cmp(&b.device)));
@@ -590,8 +599,25 @@ mod tests {
         let mut c = dis(0, 80);
         c.device = "t:2".into();
         c.name = "Alpha".into();
-        let r = reports(&[a, c, b], DAY, 15, &utc_day);
+        let r = reports(&[a, c, b], DAY, &|_| 15, &utc_day);
         let names: Vec<_> = r.iter().map(|r| (r.device.as_str(), r.name.as_str())).collect();
         assert_eq!(names, [("t:2", "Alpha"), ("t:1", "Zeta")]);
+    }
+
+    #[test]
+    fn each_device_counts_down_to_its_own_threshold() {
+        // Both lose 10 points a day from 60 %.
+        let mut keyboard = drain(0, 2 * DAY, 80, 60);
+        for s in &mut keyboard {
+            s.device = "t:kb".into();
+        }
+        let mouse = drain(0, 2 * DAY, 80, 60);
+        let samples: Vec<Sample> = keyboard.into_iter().chain(mouse).collect();
+        let r = reports(&samples, 2 * DAY, &|key| if key == "t:kb" { 30 } else { 10 }, &utc_day);
+        let by_key = |k: &str| r.iter().find(|r| r.device == k).unwrap();
+        assert_eq!(by_key("t:kb").threshold, 30);
+        let days = |k: &str| by_key(k).stats.forecast.as_ref().unwrap().days_to_alert.unwrap();
+        assert!(close(days("t:kb"), 3.0), "{}", days("t:kb"));
+        assert!(close(days("t:1"), 5.0), "{}", days("t:1"));
     }
 }

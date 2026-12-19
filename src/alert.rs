@@ -4,7 +4,8 @@
 use std::collections::BTreeSet;
 use std::time::SystemTime;
 
-use crate::config::Config;
+use crate::config::{Config, DeviceConfig};
+use crate::history::device_key;
 use crate::i18n::{fill, t};
 use crate::model::{DeviceId, DeviceState, Snapshot};
 
@@ -25,23 +26,28 @@ pub struct AlertState {
 
 impl AlertState {
     /// Update from a new snapshot; returns the devices whose alert should be shown
-    /// (in alert and not muted).
+    /// (in alert and not muted). Each device follows its own settings; devices
+    /// switched off never alert.
     pub fn update<'a>(&mut self, snap: &'a Snapshot, cfg: &Config) -> Vec<&'a DeviceState> {
-        let exit_level = cfg.threshold_percent.saturating_add(HYSTERESIS_PERCENT);
         let mut now = BTreeSet::new();
         for d in &snap.devices {
             let Some(b) = &d.battery else { continue };
+            let dc = cfg.device(&device_key(&d.id));
+            let exit_level = dc.threshold_percent.saturating_add(HYSTERESIS_PERCENT);
             // Charged back up: the mute has done its job. Charging alone is not
             // enough; a short top-up that stays low keeps the alert muted.
             if b.percent >= exit_level {
                 self.muted.remove(&d.id);
             }
+            if !dc.enabled {
+                continue;
+            }
             let charging = b.charge.is_charging() || b.external_power;
-            if cfg.suppress_while_charging && charging {
+            if dc.suppress_while_charging && charging {
                 continue;
             }
             let was = self.alerting.contains(&d.id);
-            let alert = b.percent < cfg.threshold_percent || (was && b.percent < exit_level);
+            let alert = b.percent < dc.threshold_percent || (was && b.percent < exit_level);
             if alert {
                 now.insert(d.id.clone());
             }
@@ -73,26 +79,33 @@ impl AlertState {
     }
 }
 
-/// Alert text: the configured template, one line per device in alert.
-pub fn alert_text(template: &str, devices: &[&DeviceState]) -> String {
-    devices
-        .iter()
-        .map(|d| {
-            let b = d.battery.as_ref();
-            template
-                .replace("{device}", &d.name)
-                .replace("{percent}", &b.map_or("?".into(), |b| b.percent.to_string()))
-                .replace("{status}", b.map_or("unknown", |b| b.charge.label()))
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+/// Alert text of one device: its message template with the placeholders filled.
+pub fn alert_text(template: &str, d: &DeviceState) -> String {
+    let b = d.battery.as_ref();
+    template
+        .replace("{device}", &d.name)
+        .replace("{percent}", &b.map_or("?".into(), |b| b.percent.to_string()))
+        .replace("{status}", b.map_or("unknown", |b| b.charge.label()))
 }
 
-/// Opacity (0-100 %) of the alert overlay: with fading enabled, it follows the
-/// lowest charge among the devices shown.
-pub fn alert_opacity(cfg: &Config, devices: &[&DeviceState]) -> u8 {
-    let lowest = devices.iter().filter_map(|d| d.battery.as_ref()).map(|b| b.percent).min();
-    lowest.map_or(100, |p| cfg.alert.fade.opacity(cfg.threshold_percent, p))
+/// Opacity (0-100 %) of a device's alert overlay: with fading enabled, it
+/// follows the device's charge.
+pub fn alert_opacity(dc: &DeviceConfig, d: &DeviceState) -> u8 {
+    d.battery.as_ref().map_or(100, |b| dc.alert.fade.opacity(dc.threshold_percent, b.percent))
+}
+
+/// Show each device under its chosen name.
+pub fn apply_names(snap: &mut Snapshot, cfg: &Config) {
+    for d in &mut snap.devices {
+        if let Some(dc) = cfg.devices.get(&device_key(&d.id)) {
+            d.name = dc.label(&d.name).to_string();
+        }
+    }
+}
+
+/// The devices to show in the status popup and the tray: those switched on.
+pub fn enabled(snap: &Snapshot, cfg: &Config) -> Snapshot {
+    Snapshot { devices: snap.devices.iter().filter(|d| cfg.device(&device_key(&d.id)).enabled).cloned().collect() }
 }
 
 /// Info popup text: everything worth knowing about every device.
@@ -270,22 +283,56 @@ mod tests {
     }
 
     #[test]
-    fn alert_opacity_follows_the_lowest_device_when_fading() {
+    fn alert_opacity_follows_the_charge_when_fading() {
         let a = device("a", 12, ChargeState::Discharging);
         let b = device("b", 10, ChargeState::Discharging);
-        let mut cfg = Config { threshold_percent: 15, ..Config::default() };
-        assert_eq!(alert_opacity(&cfg, &[&a, &b]), 100, "fading is opt-in");
-        cfg.alert.fade = FadeConfig { enabled: true, start_opacity: 20, end_opacity: 100, end_percent: 5 };
-        assert_eq!(alert_opacity(&cfg, &[&a]), 44);
-        assert_eq!(alert_opacity(&cfg, &[&a, &b]), 60);
+        let mut dc = Config { threshold_percent: 15, ..Config::default() }.template();
+        assert_eq!(alert_opacity(&dc, &a), 100, "fading is opt-in");
+        dc.alert.fade = FadeConfig { enabled: true, start_opacity: 20, end_opacity: 100, end_percent: 5 };
+        assert_eq!(alert_opacity(&dc, &a), 44);
+        assert_eq!(alert_opacity(&dc, &b), 60);
     }
 
     #[test]
-    fn alert_text_fills_placeholders_per_device() {
+    fn alert_text_fills_placeholders() {
         let a = device("G903", 9, ChargeState::Discharging);
-        let b = device("PRO 2", 4, ChargeState::Discharging);
-        let text = alert_text("{device}: {percent}% ({status})", &[&a, &b]);
-        assert_eq!(text, "G903: 9% (discharging)\nPRO 2: 4% (discharging)");
+        assert_eq!(alert_text("{device}: {percent}% ({status})", &a), "G903: 9% (discharging)");
+    }
+
+    /// A config where device `key` has its own settings.
+    fn with_device(key: &str, edit: impl FnOnce(&mut DeviceConfig)) -> Config {
+        let mut cfg = Config { threshold_percent: 15, ..Config::default() };
+        cfg.register(&format!("t:{key}"), key);
+        edit(cfg.devices.get_mut(&format!("t:{key}")).unwrap());
+        cfg
+    }
+
+    #[test]
+    fn each_device_has_its_own_threshold() {
+        let cfg = with_device("keyboard", |d| d.threshold_percent = 30);
+        let mut st = AlertState::default();
+        let dis = ChargeState::Discharging;
+        let both = vec![device("keyboard", 25, dis), device("mouse", 25, dis)];
+        assert_eq!(alerting(&mut st, both, &cfg), ["keyboard"], "mouse uses the template's 15 %");
+    }
+
+    #[test]
+    fn switched_off_devices_never_alert() {
+        let cfg = with_device("m", |d| d.enabled = false);
+        let mut st = AlertState::default();
+        assert!(alerting(&mut st, vec![device("m", 3, ChargeState::Discharging)], &cfg).is_empty());
+        assert!(!st.any_alerting(), "the tray does not count it either");
+    }
+
+    #[test]
+    fn switched_off_devices_are_left_out_and_names_can_be_chosen() {
+        let mut cfg = with_device("a", |d| d.enabled = false);
+        cfg.register("t:b", "b");
+        cfg.devices.get_mut("t:b").unwrap().display_name = "Desk keyboard".into();
+        let mut snap = snap(vec![device("a", 50, ChargeState::Discharging), device("b", 50, ChargeState::Discharging)]);
+        apply_names(&mut snap, &cfg);
+        let names: Vec<_> = enabled(&snap, &cfg).devices.iter().map(|d| d.name.clone()).collect();
+        assert_eq!(names, ["Desk keyboard"]);
     }
 
     #[test]

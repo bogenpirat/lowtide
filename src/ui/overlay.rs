@@ -55,7 +55,13 @@ struct Content {
     placement: Placement,
     /// Whole-window opacity, 0-100 %, on top of the style's own opacities.
     opacity: u8,
+    /// Top-left corner in physical pixels, overriding the placement's anchoring
+    /// (used to stack several overlays).
+    at: Option<(i32, i32)>,
 }
+
+/// Space between stacked overlays, in DIPs.
+pub const STACK_GAP: i32 = 8;
 
 pub struct Overlay {
     hwnd: HWND,
@@ -113,7 +119,26 @@ impl Overlay {
     /// Show (or update) the overlay at `opacity` (0-100 %) as a whole.
     /// Re-renders only if something changed.
     pub fn show(&mut self, text: &str, style: &TextStyle, placement: &Placement, opacity: u8) -> Result<()> {
-        let content = Content { text: text.into(), style: style.clone(), placement: placement.clone(), opacity };
+        self.present(Content { text: text.into(), style: style.clone(), placement: placement.clone(), opacity, at: None })
+    }
+
+    /// Like [`Overlay::show`], but with the top-left corner at `at` (physical
+    /// pixels); the placement's anchor still aligns the text.
+    pub fn show_at(&mut self, text: &str, style: &TextStyle, placement: &Placement, opacity: u8, at: (i32, i32)) -> Result<()> {
+        let content =
+            Content { text: text.into(), style: style.clone(), placement: placement.clone(), opacity, at: Some(at) };
+        self.present(content)
+    }
+
+    /// Size in physical pixels the overlay would have with this text and style.
+    pub fn measure(&self, text: &str, style: &TextStyle) -> Result<(i32, i32)> {
+        let screen = primary_screen();
+        let scale = screen.dpi as f32 / 96.0;
+        let (_, box_w, box_h) = self.layout(text, style, Anchor::TopLeft, &screen)?;
+        Ok((((box_w * scale).ceil() as i32).max(1), ((box_h * scale).ceil() as i32).max(1)))
+    }
+
+    fn present(&mut self, content: Content) -> Result<()> {
         if self.content.as_ref() != Some(&content) || !self.visible {
             self.render(&content)?;
             self.content = Some(content);
@@ -159,13 +184,16 @@ impl Overlay {
         }
     }
 
-    fn render(&self, c: &Content) -> Result<()> {
-        let screen = primary_screen();
+    /// Text layout plus the box size around it, in DIPs.
+    fn layout(
+        &self,
+        text: &str,
+        style: &TextStyle,
+        anchor: Anchor,
+        screen: &Screen,
+    ) -> Result<(windows::Win32::Graphics::DirectWrite::IDWriteTextLayout, f32, f32)> {
         let scale = screen.dpi as f32 / 96.0;
-        let style = &c.style;
         let pad = f32::from(style.padding);
-
-        // Text layout, in DIPs.
         let format = unsafe {
             self.dwrite.CreateTextFormat(
                 &HSTRING::from(style.font_family.as_str()),
@@ -179,7 +207,7 @@ impl Overlay {
         };
         let work_w = (screen.work.right - screen.work.left) as f32 / scale;
         let max_w = (work_w * 0.9 - 2.0 * pad).max(50.0);
-        let wide: Vec<u16> = c.text.encode_utf16().collect();
+        let wide: Vec<u16> = text.encode_utf16().collect();
         let layout = unsafe { self.dwrite.CreateTextLayout(&wide, &format, max_w, 10_000.0)? };
         let mut m = DWRITE_TEXT_METRICS::default();
         unsafe {
@@ -187,10 +215,16 @@ impl Overlay {
             layout.GetMetrics(&mut m)?;
             // Shrink the layout box to the text so alignment works within it.
             layout.SetMaxWidth(m.width.ceil())?;
-            layout.SetTextAlignment(alignment_for(c.placement.anchor))?;
+            layout.SetTextAlignment(alignment_for(anchor))?;
         }
-        let box_w = m.width.ceil() + 2.0 * pad;
-        let box_h = m.height.ceil() + 2.0 * pad;
+        Ok((layout, m.width.ceil() + 2.0 * pad, m.height.ceil() + 2.0 * pad))
+    }
+
+    fn render(&self, c: &Content) -> Result<()> {
+        let screen = primary_screen();
+        let scale = screen.dpi as f32 / 96.0;
+        let pad = f32::from(c.style.padding);
+        let (layout, box_w, box_h) = self.layout(&c.text, &c.style, c.placement.anchor, &screen)?;
         let px_w = ((box_w * scale).ceil() as i32).max(1);
         let px_h = ((box_h * scale).ceil() as i32).max(1);
 
@@ -215,16 +249,18 @@ impl Overlay {
                 let old = SelectObject(mem_dc, bitmap.into());
                 let drawn = self.draw(mem_dc, px_w, px_h, screen.dpi, c, &layout, box_w, box_h, pad);
                 let shown = drawn.and_then(|()| {
-                    let (x, y) = place(
-                        c.placement.anchor,
-                        screen.work,
-                        (px_w, px_h),
-                        (c.placement.margin as f32 * scale).round() as i32,
-                        [
-                            (c.placement.offset[0] as f32 * scale).round() as i32,
-                            (c.placement.offset[1] as f32 * scale).round() as i32,
-                        ],
-                    );
+                    let (x, y) = c.at.unwrap_or_else(|| {
+                        place(
+                            c.placement.anchor,
+                            screen.work,
+                            (px_w, px_h),
+                            (c.placement.margin as f32 * scale).round() as i32,
+                            [
+                                (c.placement.offset[0] as f32 * scale).round() as i32,
+                                (c.placement.offset[1] as f32 * scale).round() as i32,
+                            ],
+                        )
+                    });
                     let blend = BLENDFUNCTION {
                         BlendOp: AC_SRC_OVER as u8,
                         BlendFlags: 0,
@@ -340,13 +376,20 @@ fn alignment_for(anchor: Anchor) -> DWRITE_TEXT_ALIGNMENT {
     }
 }
 
-struct Screen {
-    work: RECT,
-    dpi: u32,
+pub struct Screen {
+    pub work: RECT,
+    pub dpi: u32,
+}
+
+impl Screen {
+    /// DIPs to physical pixels.
+    pub fn px(&self, dips: i32) -> i32 {
+        (dips as f32 * self.dpi as f32 / 96.0).round() as i32
+    }
 }
 
 /// Work area (screen minus taskbar) and effective DPI of the primary monitor.
-fn primary_screen() -> Screen {
+pub fn primary_screen() -> Screen {
     unsafe {
         let mon = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
         let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
@@ -378,6 +421,39 @@ pub fn place(anchor: Anchor, work: RECT, size: (i32, i32), margin: i32, offset: 
         Anchor::BottomRight => (right, bottom),
     };
     (x + offset[0], y + offset[1])
+}
+
+/// Top-left positions of boxes stacked at one anchor (physical pixels). Each
+/// item is (size, margin). The first box sits where it would alone; the rest
+/// follow away from the edge: downward from top anchors, upward from bottom
+/// anchors, and around the middle for the vertically centred ones. Boxes never
+/// leave the work area at the top.
+pub fn stack(anchor: Anchor, work: RECT, items: &[((i32, i32), i32)], gap: i32) -> Vec<(i32, i32)> {
+    let Some(&(_, first_margin)) = items.first() else { return Vec::new() };
+    let total: i32 = items.iter().map(|((_, h), _)| h).sum::<i32>() + gap * (items.len() as i32 - 1);
+    let upward = matches!(anchor, Anchor::BottomLeft | Anchor::Bottom | Anchor::BottomRight);
+    let mut y = match anchor {
+        Anchor::TopLeft | Anchor::Top | Anchor::TopRight => work.top + first_margin,
+        Anchor::BottomLeft | Anchor::Bottom | Anchor::BottomRight => work.bottom - first_margin,
+        Anchor::Left | Anchor::Center | Anchor::Right => work.top + (work.bottom - work.top - total) / 2,
+    };
+    items
+        .iter()
+        .map(|&(size, margin)| {
+            let (x, _) = place(anchor, work, size, margin, [0, 0]);
+            let top = if upward {
+                y -= size.1;
+                let top = y;
+                y -= gap;
+                top
+            } else {
+                let top = y;
+                y += size.1 + gap;
+                top
+            };
+            (x, top.max(work.top))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -412,5 +488,34 @@ mod tests {
     fn secondary_monitor_left_of_primary_has_negative_origin() {
         let work = RECT { left: -2560, top: 0, right: 0, bottom: 1400 };
         assert_eq!(place(Anchor::Bottom, work, (100, 40), 10, [0, 0]), (-1330, 1350));
+    }
+
+    #[test]
+    fn bottom_stacks_grow_upward_from_the_edge() {
+        let items = [((200, 50), 24), ((300, 40), 24)];
+        let pos = stack(Anchor::BottomRight, WORK, &items, 8);
+        assert_eq!(pos[0], place(Anchor::BottomRight, WORK, (200, 50), 24, [0, 0]), "first box as if alone");
+        assert_eq!(pos[1], (1920 - 24 - 300, 1032 - 24 - 50 - 8 - 40));
+    }
+
+    #[test]
+    fn top_stacks_grow_downward() {
+        let pos = stack(Anchor::Top, WORK, &[((200, 50), 10), ((100, 30), 10)], 8);
+        assert_eq!(pos, [(860, 10), (910, 68)]);
+    }
+
+    #[test]
+    fn centred_stacks_are_centred_as_a_whole() {
+        let pos = stack(Anchor::Center, WORK, &[((200, 50), 0), ((200, 50), 0)], 8);
+        // 108 px tall in total, centred in 1032.
+        assert_eq!(pos, [(860, 462), (860, 520)]);
+    }
+
+    #[test]
+    fn stacks_stay_below_the_top_of_the_work_area() {
+        let items = vec![((100, 400), 0); 4];
+        let pos = stack(Anchor::BottomLeft, WORK, &items, 8);
+        assert!(pos.iter().all(|&(_, y)| y >= 0));
+        assert!(stack(Anchor::Left, WORK, &[], 8).is_empty());
     }
 }

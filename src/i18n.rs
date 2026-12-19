@@ -121,7 +121,7 @@ macro_rules! strings {
 strings! {
     // battery and connection state
     charge_discharging, charge_charging, charge_full, charge_not_charging, charge_error, charge_unknown,
-    connection_wired, connection_receiver,
+    connection_wired, connection_receiver, connection_dongle, connection_bluetooth,
     // overlays
     alert_default_message,
     info_no_devices, info_external_power, info_no_battery, info_not_responding, info_not_responding_since,
@@ -142,6 +142,7 @@ strings! {
     dlg_font_alert, dlg_font_info, dlg_text_color, dlg_opacity, dlg_background, dlg_padding, dlg_radius,
     dlg_fade, dlg_fade_down_to, dlg_fade_charge_unit, dlg_fade_from, dlg_fade_to,
     dlg_info_group, dlg_offset_x, dlg_show_for,
+    dlg_dev_enabled, dlg_dev_remove, dlg_dev_name, dlg_dev_template,
     dlg_preview, dlg_ok, dlg_cancel, dlg_apply, dlg_open_failed,
     anchor_top_left, anchor_top, anchor_top_right, anchor_left, anchor_center, anchor_right,
     anchor_bottom_left, anchor_bottom, anchor_bottom_right,
@@ -180,6 +181,8 @@ pub static EN: Strings = Strings {
     charge_unknown: "unknown",
     connection_wired: "wired (USB cable)",
     connection_receiver: "wireless (receiver {pid}, slot {slot})",
+    connection_dongle: "wireless (2.4 GHz dongle {pid})",
+    connection_bluetooth: "Bluetooth",
 
     alert_default_message: "{device} battery low: {percent}%",
     info_no_devices: "No battery-powered devices found",
@@ -229,9 +232,9 @@ pub static EN: Strings = Strings {
     dlg_autostart: "Start with Windows",
     dlg_language: "Language",
     language_auto: "Automatic (Windows language)",
-    dlg_alert_group: "Low-battery alert",
+    dlg_alert_group: "Low-battery alert, per device",
     dlg_message: "Message",
-    dlg_placeholders: "Placeholders: {device}  {percent}  {status}.  One line per low device.",
+    dlg_placeholders: "Placeholders: {device}  {percent}  {status}",
     dlg_position: "Position",
     dlg_margin: "Margin",
     dlg_font_alert: "F&ont...",
@@ -247,6 +250,10 @@ pub static EN: Strings = Strings {
     dlg_fade_from: "Opacity from",
     dlg_fade_to: "to",
     dlg_info_group: "Status popup (hotkey)",
+    dlg_dev_enabled: "Track this device",
+    dlg_dev_remove: "&Remove device",
+    dlg_dev_name: "Name",
+    dlg_dev_template: "Defaults",
     dlg_offset_x: "Offset X",
     dlg_show_for: "Show for",
     dlg_preview: "&Preview",
@@ -373,6 +380,8 @@ pub static DE: Strings = Strings {
     charge_unknown: "unbekannt",
     connection_wired: "kabelgebunden (USB-Kabel)",
     connection_receiver: "kabellos (Empfänger {pid}, Steckplatz {slot})",
+    connection_dongle: "kabellos (2,4-GHz-Dongle {pid})",
+    connection_bluetooth: "Bluetooth",
 
     alert_default_message: "{device}: Akku fast leer ({percent} %)",
     info_no_devices: "Keine Geräte mit Akku gefunden",
@@ -422,9 +431,9 @@ pub static DE: Strings = Strings {
     dlg_autostart: "Mit Windows starten",
     dlg_language: "Sprache",
     language_auto: "Automatisch (Windows-Sprache)",
-    dlg_alert_group: "Warnung bei schwachem Akku",
+    dlg_alert_group: "Warnung bei schwachem Akku, je Gerät",
     dlg_message: "Meldung",
-    dlg_placeholders: "Platzhalter: {device}  {percent}  {status}.  Eine Zeile pro Gerät.",
+    dlg_placeholders: "Platzhalter: {device}  {percent}  {status}",
     dlg_position: "Position",
     dlg_margin: "Abstand",
     dlg_font_alert: "&Schrift...",
@@ -440,6 +449,10 @@ pub static DE: Strings = Strings {
     dlg_fade_from: "Deckkraft von",
     dlg_fade_to: "bis",
     dlg_info_group: "Statusanzeige (Tastenkürzel)",
+    dlg_dev_enabled: "Dieses Gerät überwachen",
+    dlg_dev_remove: "Gerät &entfernen",
+    dlg_dev_name: "Name",
+    dlg_dev_template: "Vorgaben",
     dlg_offset_x: "Versatz X",
     dlg_show_for: "Anzeigen für",
     dlg_preview: "&Vorschau",
@@ -569,6 +582,8 @@ pub static SWABIAN: Strings = Strings {
     charge_unknown: "woiß mr it",
     connection_wired: "am Kabel (USB)",
     connection_receiver: "ohne Kabel (Empfänger {pid}, Plätzle {slot})",
+    connection_dongle: "ohne Kabel (2,4-GHz-Stöpsele {pid})",
+    connection_bluetooth: "Bluetooth",
 
     alert_default_message: "{device}: Dr Akku isch glei leer ({percent} %)",
     info_no_devices: "Koi Grät mit Akku gfonda",
@@ -618,9 +633,9 @@ pub static SWABIAN: Strings = Strings {
     dlg_autostart: "Mit Windows starta",
     dlg_language: "Sproch",
     language_auto: "Automatisch (wia Windows)",
-    dlg_alert_group: "Wenn dr Akku schlapp macht",
+    dlg_alert_group: "Wenn dr Akku schlapp macht, pro Grät",
     dlg_message: "Meldong",
-    dlg_placeholders: "Platzhalter: {device}  {percent}  {status}.  Pro Grät a Zeil.",
+    dlg_placeholders: "Platzhalter: {device}  {percent}  {status}",
     dlg_position: "Platz",
     dlg_margin: "Abstand",
     dlg_font_alert: "&Schrift...",
@@ -636,6 +651,10 @@ pub static SWABIAN: Strings = Strings {
     dlg_fade_from: "Deckkraft vo",
     dlg_fade_to: "bis",
     dlg_info_group: "Statusazeig (Tastakürzel)",
+    dlg_dev_enabled: "Des Grät em Aug bhalta",
+    dlg_dev_remove: "Grät &nausschmeißa",
+    dlg_dev_name: "Nama",
+    dlg_dev_template: "Vorgaba",
     dlg_offset_x: "Versatz X",
     dlg_show_for: "Azeiga für",
     dlg_preview: "&Vorgucka",
@@ -793,7 +812,7 @@ mod tests {
     fn mnemonics_are_unique_per_dialog() {
         for lang in Language::ALL {
             let s = lang.strings();
-            let keys: Vec<char> = [s.dlg_font_alert, s.dlg_font_info, s.dlg_preview, s.dlg_apply]
+            let keys: Vec<char> = [s.dlg_font_alert, s.dlg_font_info, s.dlg_preview, s.dlg_apply, s.dlg_dev_remove]
                 .iter()
                 .map(|t| t.split('&').nth(1).and_then(|r| r.chars().next()).unwrap().to_ascii_lowercase())
                 .collect();

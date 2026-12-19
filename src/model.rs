@@ -49,6 +49,9 @@ pub enum Connection {
     Wired,
     /// Attached through a wireless receiver; `slot` is the receiver-side index.
     Receiver { receiver_pid: u16, slot: u8 },
+    /// A 2.4 GHz dongle that serves exactly one device.
+    Dongle { pid: u16 },
+    Bluetooth,
 }
 
 impl Connection {
@@ -56,6 +59,8 @@ impl Connection {
         match self {
             Connection::Wired => t().connection_wired.into(),
             Connection::Receiver { receiver_pid, slot } => fill!(t().connection_receiver, pid = format!("{receiver_pid:04X}"), slot = slot),
+            Connection::Dongle { pid } => fill!(t().connection_dongle, pid = format!("{pid:04X}")),
+            Connection::Bluetooth => t().connection_bluetooth.into(),
         }
     }
 }

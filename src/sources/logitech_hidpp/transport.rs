@@ -1,5 +1,5 @@
-//! Byte transport abstraction (real HID handles or a simulator in tests) and
-//! [`Link`], which layers HID++ request/response matching on top of it.
+//! The HID++ view of a bus ([`Bus`]) and [`Link`], which layers HID++
+//! request/response matching on top of a raw [`Transport`].
 
 use std::time::{Duration, Instant};
 
@@ -7,18 +7,7 @@ use windows::Win32::Foundation::HANDLE;
 use windows::Win32::System::Threading::WaitForMultipleObjects;
 
 use super::frame::{build_request, match_reply, Frame, HidppError, Reply};
-
-pub trait Transport: Send {
-    fn write(&mut self, report: &[u8]) -> Result<(), HidppError>;
-
-    /// Wait up to `timeout` for one input report. `Ok(None)` on timeout.
-    fn read(&mut self, timeout: Duration) -> Result<Option<Vec<u8>>, HidppError>;
-
-    /// A handle that is signaled once input is ready (arms a read if needed).
-    fn wait_handle(&mut self) -> Option<HANDLE> {
-        None
-    }
-}
+pub use crate::sources::hid::Transport;
 
 /// One HID++-capable USB interface: the long-report collection we talk on,
 /// plus (for receivers) the short-report collection carrying link notifications.
@@ -88,7 +77,7 @@ impl Link {
     /// delivers only to the short collection, so both must be watched.
     fn next_input(&mut self, timeout: Duration) -> Result<Option<Vec<u8>>, HidppError> {
         let Some(short) = self.short.as_mut() else {
-            return self.long.read(timeout);
+            return Ok(self.long.read(timeout)?);
         };
         if let Some(raw) = short.read(Duration::ZERO)? {
             return Ok(Some(raw));
@@ -102,7 +91,7 @@ impl Link {
                 unsafe { WaitForMultipleObjects(&[a, b], false, ms) };
                 Ok(None) // the caller loops and picks up whatever became ready
             }
-            _ => self.long.read(timeout),
+            _ => Ok(self.long.read(timeout)?),
         }
     }
 

@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use super::frame::{HidppError, LONG_LEN, REPORT_LONG, REPORT_SHORT};
 use super::transport::{Bus, InterfaceDesc, Transport};
+use crate::sources::hid::HidError;
 
 #[derive(Clone)]
 pub struct SimDevice {
@@ -158,7 +159,7 @@ struct SimTransport {
 }
 
 impl Transport for SimTransport {
-    fn write(&mut self, r: &[u8]) -> Result<(), HidppError> {
+    fn write(&mut self, r: &[u8]) -> Result<(), HidError> {
         assert!(!self.short, "requests go to the long collection");
         assert_eq!((r[0], r.len()), (REPORT_LONG, LONG_LEN));
         let (dev, fi, addr) = (r[1], r[2], r[3]);
@@ -185,7 +186,7 @@ impl Transport for SimTransport {
         Ok(())
     }
 
-    fn read(&mut self, _timeout: Duration) -> Result<Option<Vec<u8>>, HidppError> {
+    fn read(&mut self, _timeout: Duration) -> Result<Option<Vec<u8>>, HidError> {
         let q = if self.short { &self.iface.short_queue } else { &self.iface.long_queue };
         Ok(q.lock().unwrap().pop_front())
     }

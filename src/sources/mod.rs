@@ -1,7 +1,10 @@
 //! Battery sources: one module per hardware family. The monitor drives every
 //! registered source through [`BatterySource`] and never sees vendor details.
 
+pub mod bluetooth;
+pub mod hid;
 pub mod logitech_hidpp;
+pub mod rf_dongle;
 pub mod simulated;
 
 use windows::Win32::Foundation::HANDLE;
@@ -35,7 +38,9 @@ pub trait BatterySource: Send {
 
 /// All sources compiled into this build.
 pub fn all() -> Vec<Box<dyn BatterySource>> {
-    vec![Box::new(logitech_hidpp::LogitechHidpp::new(Box::new(
-        logitech_hidpp::win32::Win32Bus,
-    )))]
+    vec![
+        Box::new(logitech_hidpp::LogitechHidpp::new(Box::new(logitech_hidpp::win32::Win32Bus))),
+        Box::new(rf_dongle::RfDongle::new(Box::new(rf_dongle::win32::Win32Bus))),
+        Box::new(bluetooth::Bluetooth::new(Box::new(bluetooth::win32::Win32Registry))),
+    ]
 }

@@ -8,6 +8,7 @@
 //! Neither one ever hides or replaces the other.
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -32,7 +33,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use windows::Win32::UI::Controls::{
-    InitCommonControlsEx, ICC_HOTKEY_CLASS, ICC_LISTVIEW_CLASSES, ICC_STANDARD_CLASSES, ICC_UPDOWN_CLASS,
+    InitCommonControlsEx, ICC_HOTKEY_CLASS, ICC_LISTVIEW_CLASSES, ICC_STANDARD_CLASSES, ICC_TAB_CLASSES, ICC_UPDOWN_CLASS,
     INITCOMMONCONTROLSEX,
 };
 
@@ -40,10 +41,10 @@ use super::overlay::{self, Overlay, Placement};
 use super::settings;
 use super::statistics;
 use super::tray::{IconState, Tray};
-use crate::alert::{alert_opacity, alert_text, info_text, AlertState};
+use crate::alert::{alert_opacity, alert_text, apply_names, enabled, info_text, AlertState};
 use crate::autostart;
-use crate::config::Config;
-use crate::history::History;
+use crate::config::{AlertConfig, Anchor, Config};
+use crate::history::{device_key, History};
 use crate::hotkey::Hotkey;
 use crate::i18n::{self, fill, t};
 use crate::model::{BatteryInfo, ChargeState, Connection, DeviceId, DeviceState, Snapshot};
@@ -88,7 +89,8 @@ const MENU_CHECK_UPDATE: usize = 7;
 const MENU_UPDATE: usize = 8;
 
 pub struct Options {
-    pub simulate: Option<u8>,
+    /// `--simulate`: one fake device per charge level instead of real hardware.
+    pub simulate: Option<Vec<u8>>,
     pub open_settings: bool,
     pub open_statistics: bool,
     /// Started by an update (`--after-update`).
@@ -131,11 +133,24 @@ struct MenuState {
     update_busy: UpdateBusy,
 }
 
+/// One alert overlay to show: a low device with its own settings.
+struct AlertBox {
+    id: DeviceId,
+    text: String,
+    alert: AlertConfig,
+    opacity: u8,
+}
+
 struct App {
     hwnd: HWND,
     config: Config,
-    alert: Overlay,
+    d2d: ID2D1Factory,
+    dwrite: IDWriteFactory,
+    /// One overlay per device in alert; boxes at the same corner are stacked.
+    alerts: BTreeMap<DeviceId, Overlay>,
     info: Overlay,
+    /// Off for `--simulate`: simulated devices must not be added to the saved settings.
+    persist_devices: bool,
     alert_state: AlertState,
     shared: Arc<Mutex<Snapshot>>,
     snapshot: Snapshot,
@@ -176,7 +191,7 @@ pub fn run(opts: Options) -> Result<()> {
     unsafe {
         let icc = INITCOMMONCONTROLSEX {
             dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
-            dwICC: ICC_STANDARD_CLASSES | ICC_HOTKEY_CLASS | ICC_UPDOWN_CLASS | ICC_LISTVIEW_CLASSES,
+            dwICC: ICC_STANDARD_CLASSES | ICC_HOTKEY_CLASS | ICC_UPDOWN_CLASS | ICC_LISTVIEW_CLASSES | ICC_TAB_CLASSES,
         };
         let _ = InitCommonControlsEx(&icc);
         let instance = GetModuleHandleW(None)?;
@@ -212,8 +227,8 @@ pub fn run(opts: Options) -> Result<()> {
         i18n::set_language(config.language.resolve());
 
         let shared = Arc::new(Mutex::new(Snapshot::default()));
-        let sources: Vec<Box<dyn BatterySource>> = match opts.simulate {
-            Some(p) => vec![Box::new(sources::simulated::Simulated::new(p))],
+        let sources: Vec<Box<dyn BatterySource>> = match &opts.simulate {
+            Some(levels) => vec![Box::new(sources::simulated::Simulated::new(levels))],
             None => sources::all(),
         };
         let target = PostTarget(hwnd.0 as usize);
@@ -228,8 +243,11 @@ pub fn run(opts: Options) -> Result<()> {
 
         let mut app = App {
             hwnd,
-            alert: Overlay::new(d2d.clone(), dwrite.clone())?,
-            info: Overlay::new(d2d, dwrite)?,
+            alerts: BTreeMap::new(),
+            info: Overlay::new(d2d.clone(), dwrite.clone())?,
+            d2d,
+            dwrite,
+            persist_devices: opts.simulate.is_none(),
             config,
             alert_state: AlertState::default(),
             shared,
@@ -281,6 +299,17 @@ pub fn run(opts: Options) -> Result<()> {
     Ok(())
 }
 
+/// The alert of one low device, with that device's settings in `cfg`.
+fn alert_box(cfg: &Config, d: &DeviceState) -> AlertBox {
+    let dc = cfg.device(&device_key(&d.id));
+    AlertBox {
+        id: d.id.clone(),
+        text: alert_text(dc.alert.effective_message(), d),
+        alert: dc.alert.clone(),
+        opacity: alert_opacity(&dc, d),
+    }
+}
+
 fn register_hid_arrival(hwnd: HWND) -> Option<HDEVNOTIFY> {
     unsafe {
         let filter = DEV_BROADCAST_DEVICEINTERFACE_W {
@@ -314,7 +343,20 @@ impl App {
     }
 
     fn on_snapshot(&mut self) {
-        self.snapshot = self.shared.lock().unwrap().clone();
+        let mut snap = self.shared.lock().unwrap().clone();
+        let mut new_devices = false;
+        for d in &snap.devices {
+            new_devices |= self.config.register(&device_key(&d.id), &d.name);
+        }
+        if new_devices
+            && self.persist_devices
+            && let Err(e) = self.config.save()
+        {
+            self.tray.notify(t().notify_config_error, &e.to_string());
+        }
+        apply_names(&mut snap, &self.config);
+        self.snapshot = snap;
+        // Every device is recorded, switched off or not.
         self.record_history();
         self.update_alert();
         self.update_tray();
@@ -336,7 +378,7 @@ impl App {
     }
 
     fn statistics_input(&self) -> statistics::Input {
-        statistics::Input::build(self.history.samples(), &self.snapshot, self.config.threshold_percent)
+        statistics::Input::build(self.history.samples(), &self.snapshot, &self.config)
     }
 
     fn open_statistics(&mut self) {
@@ -354,18 +396,45 @@ impl App {
 
     fn update_alert(&mut self) {
         let low = self.alert_state.update(&self.snapshot, &self.config);
-        if low.is_empty() {
-            self.alert.hide();
-        } else {
-            let text = alert_text(self.config.alert.effective_message(), &low);
-            let opacity = alert_opacity(&self.config, &low);
-            let a = &self.config.alert;
-            let placement = Placement { anchor: a.anchor, margin: a.margin, offset: [0, 0] };
-            let _ = self.alert.show(&text, &a.style, &placement, opacity);
-            if self.info.is_visible() {
-                // A changed alert must not cover the popup the user just asked for.
-                self.info.raise();
+        let boxes = low.into_iter().map(|d| alert_box(&self.config, d)).collect();
+        self.show_alerts(boxes);
+    }
+
+    /// Show exactly these alerts, each in its own overlay; boxes anchored at
+    /// the same corner are stacked instead of covering each other.
+    fn show_alerts(&mut self, boxes: Vec<AlertBox>) {
+        self.alerts.retain(|id, _| boxes.iter().any(|b| &b.id == id));
+        let screen = overlay::primary_screen();
+        for anchor in Anchor::ALL {
+            let group: Vec<&AlertBox> = boxes.iter().filter(|b| b.alert.anchor == anchor).collect();
+            if group.is_empty() {
+                continue;
             }
+            let mut items = Vec::new();
+            for b in &group {
+                if !self.alerts.contains_key(&b.id) {
+                    match Overlay::new(self.d2d.clone(), self.dwrite.clone()) {
+                        Ok(o) => {
+                            self.alerts.insert(b.id.clone(), o);
+                        }
+                        Err(_) => continue,
+                    }
+                }
+                let size = self.alerts[&b.id].measure(&b.text, &b.alert.style).unwrap_or((1, 1));
+                items.push((b, (size, screen.px(b.alert.margin))));
+            }
+            let sizes: Vec<_> = items.iter().map(|(_, item)| *item).collect();
+            let positions = overlay::stack(anchor, screen.work, &sizes, screen.px(overlay::STACK_GAP));
+            for ((b, _), at) in items.into_iter().zip(positions) {
+                let placement = Placement { anchor, margin: b.alert.margin, offset: [0, 0] };
+                if let Some(o) = self.alerts.get_mut(&b.id) {
+                    let _ = o.show_at(&b.text, &b.alert.style, &placement, b.opacity, at);
+                }
+            }
+        }
+        if !boxes.is_empty() && self.info.is_visible() {
+            // A changed alert must not cover the popup the user just asked for.
+            self.info.raise();
         }
     }
 
@@ -390,8 +459,8 @@ impl App {
     fn update_tray(&mut self) {
         // Muting hides the overlay, not the fact that a battery is low.
         let alerting = self.alert_state.any_alerting();
-        let lowest = self
-            .snapshot
+        let shown = enabled(&self.snapshot, &self.config);
+        let lowest = shown
             .devices
             .iter()
             .filter_map(|d| d.battery.as_ref().map(|b| (d, b)))
@@ -403,7 +472,7 @@ impl App {
             Some((_, b)) => IconState::Normal(b.percent),
         };
         let s = t();
-        let header = if self.snapshot.devices.is_empty() {
+        let header = if shown.devices.is_empty() {
             s.tray_no_devices
         } else if self.alert_state.is_muted() {
             s.tray_muted
@@ -418,7 +487,7 @@ impl App {
             tip.push_str(&fill!(line, version = r.tag));
         }
         self.tray.set_update_available(self.updates.available.is_some());
-        for d in &self.snapshot.devices {
+        for d in &shown.devices {
             tip.push('\n');
             match &d.battery {
                 Some(b) => tip.push_str(&fill!(s.tray_device, device = d.name, percent = b.percent, status = b.charge.label())),
@@ -432,7 +501,7 @@ impl App {
     }
 
     fn render_info(&mut self) {
-        let text = info_text(&self.snapshot, SystemTime::now());
+        let text = info_text(&enabled(&self.snapshot, &self.config), SystemTime::now());
         let i = &self.config.info;
         let placement = Placement { anchor: i.anchor, margin: i.margin, offset: i.offset };
         let _ = self.info.show(&text, &i.style, &placement, 100);
@@ -450,26 +519,39 @@ impl App {
 
     /// Settings dialog "Preview": both overlays with unsaved settings and sample data.
     fn preview(&mut self, cfg: &Config) {
-        let sample = DeviceState {
-            id: DeviceId { source: "preview", key: "1".into() },
-            name: t().sample_device.into(),
-            kind: Some("mouse".into()),
-            connection: Connection::Receiver { receiver_pid: 0xC539, slot: 1 },
-            battery: Some(BatteryInfo::new(cfg.threshold_percent.saturating_sub(1), ChargeState::Discharging)),
-            last_update: Some(SystemTime::now()),
-            stale: false,
-            details: vec![],
-        };
-        let a = &cfg.alert;
-        let placement = Placement { anchor: a.anchor, margin: a.margin, offset: [0, 0] };
-        let opacity = alert_opacity(cfg, &[&sample]);
-        let _ = self.alert.show(&alert_text(a.effective_message(), &[&sample]), &a.style, &placement, opacity);
+        // Every switched-on device that is here, just below its own threshold,
+        // so the stacking shows too; a sample device when there is none.
+        let mut devices: Vec<DeviceState> = self
+            .snapshot
+            .devices
+            .iter()
+            .filter_map(|d| {
+                let key = device_key(&d.id);
+                let dc = cfg.device(&key);
+                dc.enabled.then(|| DeviceState {
+                    name: cfg.devices.get(&key).map_or(d.name.clone(), |c| c.label(&c.name).to_string()),
+                    battery: Some(BatteryInfo::new(dc.threshold_percent.saturating_sub(1), ChargeState::Discharging)),
+                    stale: false,
+                    ..d.clone()
+                })
+            })
+            .collect();
+        if devices.is_empty() {
+            devices.push(DeviceState {
+                id: DeviceId { source: "preview", key: "1".into() },
+                name: t().sample_device.into(),
+                kind: Some("mouse".into()),
+                connection: Connection::Receiver { receiver_pid: 0xC539, slot: 1 },
+                battery: Some(BatteryInfo::new(cfg.threshold_percent.saturating_sub(1), ChargeState::Discharging)),
+                last_update: Some(SystemTime::now()),
+                stale: false,
+                details: vec![],
+            });
+        }
+        let boxes = devices.iter().map(|d| alert_box(cfg, d)).collect();
+        self.show_alerts(boxes);
 
-        let snap = if self.snapshot.devices.is_empty() {
-            Snapshot { devices: vec![sample] }
-        } else {
-            self.snapshot.clone()
-        };
+        let snap = if self.snapshot.devices.is_empty() { Snapshot { devices } } else { enabled(&self.snapshot, cfg) };
         let i = &cfg.info;
         let placement = Placement { anchor: i.anchor, margin: i.margin, offset: i.offset };
         let _ = self.info.show(&info_text(&snap, SystemTime::now()), &i.style, &placement, 100);
@@ -480,12 +562,20 @@ impl App {
 
     /// Back from a preview to what the real battery state says.
     fn end_preview(&mut self) {
-        self.alert.hide();
         self.update_alert();
     }
 
     /// Activate and save new settings. On a hotkey conflict nothing changes.
-    fn apply_config(&mut self, new: Config, start_with_windows: bool) -> std::result::Result<(), String> {
+    fn apply_config(&mut self, mut new: Config, start_with_windows: bool) -> std::result::Result<(), String> {
+        // Devices that showed up while the dialog was open are not in its copy.
+        // Only devices that are away can be removed there, so a connected one
+        // missing from it is new, not removed.
+        for d in &self.snapshot.devices {
+            let key = device_key(&d.id);
+            if let Some(dc) = self.config.devices.get(&key) {
+                new.devices.entry(key).or_insert_with(|| dc.clone());
+            }
+        }
         let old = std::mem::replace(&mut self.config, new);
         i18n::set_language(self.config.language.resolve());
         if let Err(e) = self.register_hotkey() {
@@ -506,18 +596,16 @@ impl App {
             self.monitor
                 .send(Command::SetPollInterval(Duration::from_secs(self.config.poll_interval_s.into())));
         }
-        self.update_alert();
-        self.update_tray();
-        if self.info.is_visible() {
-            self.render_info();
-        }
-        // Language and threshold show up in the statistics too.
-        self.refresh_statistics();
+        // Names, thresholds, switched-off devices and the language show up
+        // everywhere: rebuild from the last readings.
+        self.on_snapshot();
         Ok(())
     }
 
     fn relayout(&mut self) {
-        self.alert.relayout();
+        // Positions depend on the work area and DPI: lay the stacks out again.
+        self.alerts.clear();
+        self.update_alert();
         self.info.relayout();
         if self.info.is_visible() {
             self.info.raise();
@@ -747,7 +835,11 @@ fn run_menu_command(hwnd: HWND, cmd: usize) {
 /// The dialog runs its own modal loop, so no app borrow may be held across it;
 /// each hook borrows the app only for its own duration.
 fn open_settings(hwnd: HWND) {
-    let Some(cfg) = with_app(|a| a.config.clone()) else { return };
+    let Some((cfg, present)) =
+        with_app(|a| (a.config.clone(), a.snapshot.devices.iter().map(|d| device_key(&d.id)).collect::<Vec<_>>()))
+    else {
+        return;
+    };
     let preview = |c: &Config| {
         with_app(|a| a.preview(c));
     };
@@ -757,7 +849,7 @@ fn open_settings(hwnd: HWND) {
     let apply = |c: &Config, autostart: bool| {
         with_app(|a| a.apply_config(c.clone(), autostart)).unwrap_or_else(|| Err(t().app_busy.into()))
     };
-    settings::show(hwnd, cfg, settings::Hooks { preview: &preview, end_preview: &end_preview, apply: &apply });
+    settings::show(hwnd, cfg, &present, settings::Hooks { preview: &preview, end_preview: &end_preview, apply: &apply });
 }
 
 extern "system" fn main_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {

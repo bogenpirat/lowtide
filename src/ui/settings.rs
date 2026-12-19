@@ -1,6 +1,11 @@
 //! Native settings dialog (template `IDD_SETTINGS` in res/app.rc).
 //! It knows nothing about the app: it edits a [`Config`] copy and reports
 //! through [`Hooks`] (preview, apply). Fonts and colours use the system pickers.
+//!
+//! Alert settings are per device: a tab control lists the devices (and a last
+//! tab with the settings for new devices), and one child page
+//! (`IDD_DEVICE_PAGE`) shows the selected one. Switching tabs stores the page
+//! into the working copy and loads the next device.
 
 use std::cell::Cell;
 
@@ -8,7 +13,7 @@ use windows::core::{HSTRING, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     CreateSolidBrush, DeleteObject, DrawFocusRect, FillRect, FrameRect, GetSysColorBrush,
-    InvalidateRect, COLOR_BTNSHADOW, LOGFONTW,
+    InvalidateRect, MapWindowPoints, COLOR_BTNSHADOW, LOGFONTW,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::Dialogs::{
@@ -16,21 +21,24 @@ use windows::Win32::UI::Controls::Dialogs::{
     CF_NOVERTFONTS, CF_SCREENFONTS, CHOOSECOLORW, CHOOSEFONTW,
 };
 use windows::Win32::UI::Controls::{
-    CheckDlgButton, IsDlgButtonChecked, BST_CHECKED, BST_UNCHECKED, DRAWITEMSTRUCT, HKCOMB_NONE, HKCOMB_S, HKM_GETHOTKEY,
-    HKM_SETHOTKEY, HKM_SETRULES, HOTKEYF_ALT, HOTKEYF_CONTROL, ODS_FOCUS, UDM_SETRANGE32,
+    CheckDlgButton, EnableThemeDialogTexture, IsDlgButtonChecked, BST_CHECKED, BST_UNCHECKED, DRAWITEMSTRUCT,
+    EM_SETCUEBANNER, HKCOMB_NONE, HKCOMB_S, HKM_GETHOTKEY, HKM_SETHOTKEY, HKM_SETRULES, HOTKEYF_ALT, HOTKEYF_CONTROL,
+    NMHDR, ODS_FOCUS, TCIF_TEXT, TCITEMW, TCM_ADJUSTRECT, TCM_DELETEALLITEMS, TCM_GETCURSEL, TCM_INSERTITEMW,
+    TCM_SETCURSEL, TCN_SELCHANGE, TCN_SELCHANGING, UDM_SETRANGE32,
 };
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
 use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus};
 use windows::Win32::UI::WindowsAndMessaging::{
-    DialogBoxParamW, EndDialog, GetDlgItem, GetDlgItemInt, GetDlgItemTextW,
-    GetWindowLongPtrW, LoadIconW, MessageBoxW, SendDlgItemMessageW,
-    SendMessageW, SetDlgItemInt, SetDlgItemTextW, SetForegroundWindow, SetWindowLongPtrW,
-    SetWindowTextW, CB_ADDSTRING, CB_GETCURSEL, CB_RESETCONTENT, CB_SETCURSEL, ICON_BIG, ICON_SMALL, IDCANCEL, IDOK, MB_ICONWARNING,
-    WINDOW_LONG_PTR_INDEX, WM_COMMAND, WM_DESTROY, WM_DRAWITEM, WM_INITDIALOG, WM_SETICON,
+    CreateDialogParamW, DialogBoxParamW, EndDialog, GetDlgItem, GetDlgItemInt, GetDlgItemTextW, GetParent,
+    GetWindowLongPtrW, GetWindowRect, LoadIconW, MessageBoxW, SendDlgItemMessageW, SendMessageW, SetDlgItemInt,
+    SetDlgItemTextW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow, CB_ADDSTRING,
+    CB_GETCURSEL, CB_RESETCONTENT, CB_SETCURSEL, ICON_BIG, ICON_SMALL, IDCANCEL, IDOK, MB_ICONWARNING, SWP_NOACTIVATE,
+    SW_HIDE, SW_SHOW, WINDOW_LONG_PTR_INDEX, WM_COMMAND, WM_DESTROY, WM_DRAWITEM, WM_INITDIALOG, WM_NOTIFY,
+    WM_SETICON,
 };
 
 use crate::autostart;
-use crate::config::{format_color, parse_color, Anchor, Config, FadeConfig, TextStyle};
+use crate::config::{format_color, parse_color, AlertConfig, Anchor, Config, DeviceConfig, FadeConfig, TextStyle};
 use crate::hotkey::Hotkey;
 use crate::i18n::{fill, t, LanguageSetting};
 
@@ -38,6 +46,12 @@ use crate::i18n::{fill, t, LanguageSetting};
 mod ids {
     pub const IDI_APP: u16 = 1;
     pub const IDD_SETTINGS: u16 = 100;
+    pub const IDD_DEVICE_PAGE: u16 = 102;
+    pub const DEVICE_TABS: i32 = 1500;
+    pub const DEV_ENABLED: i32 = 1501;
+    pub const DEV_REMOVE: i32 = 1502;
+    pub const DEV_NAME: i32 = 1503;
+    pub const L_DEV_NAME: i32 = 1504;
     pub const THRESHOLD: i32 = 1001;
     pub const THRESHOLD_SPIN: i32 = 1002;
     pub const SUPPRESS: i32 = 1003;
@@ -111,6 +125,40 @@ const FADE_CONTROLS: [i32; 12] = [
     ids::L_FADE_END_UNIT,
 ];
 
+/// Controls on the device page that only matter while the device is tracked.
+const ALERT_CONTROLS: [i32; 30] = [
+    ids::L_THRESHOLD,
+    ids::THRESHOLD,
+    ids::THRESHOLD_SPIN,
+    ids::SUPPRESS,
+    ids::L_MESSAGE,
+    ids::ALERT_MSG,
+    ids::L_ALERT_POSITION,
+    ids::ALERT_ANCHOR,
+    ids::L_ALERT_MARGIN,
+    ids::ALERT_MARGIN,
+    ids::ALERT_MARGIN_SPIN,
+    ids::ALERT_STYLE + STYLE_FONT,
+    ids::ALERT_STYLE + STYLE_FONT_LABEL,
+    ids::ALERT_STYLE + STYLE_TEXT_COLOR,
+    ids::ALERT_STYLE + STYLE_TEXT_OPACITY,
+    ids::ALERT_STYLE + STYLE_TEXT_OPACITY_SPIN,
+    ids::ALERT_STYLE + STYLE_BG_COLOR,
+    ids::ALERT_STYLE + STYLE_BG_OPACITY,
+    ids::ALERT_STYLE + STYLE_BG_OPACITY_SPIN,
+    ids::ALERT_STYLE + STYLE_PADDING,
+    ids::ALERT_STYLE + STYLE_PADDING_SPIN,
+    ids::ALERT_STYLE + STYLE_RADIUS,
+    ids::ALERT_STYLE + STYLE_RADIUS_SPIN,
+    ids::ALERT_STYLE + STYLE_L_TEXT_COLOR,
+    ids::ALERT_STYLE + STYLE_L_TEXT_OPACITY,
+    ids::ALERT_STYLE + STYLE_L_PADDING,
+    ids::ALERT_STYLE + STYLE_L_BACKGROUND,
+    ids::ALERT_STYLE + STYLE_L_BG_OPACITY,
+    ids::ALERT_STYLE + STYLE_L_RADIUS,
+    ids::FADE,
+];
+
 // Offsets within a text-style block.
 const STYLE_FONT: i32 = 0;
 const STYLE_FONT_LABEL: i32 = 1;
@@ -140,9 +188,23 @@ pub struct Hooks<'a> {
     pub apply: &'a dyn Fn(&Config, bool) -> Result<(), String>,
 }
 
+/// What a tab stands for.
+#[derive(Clone, Debug, PartialEq)]
+enum Tab {
+    /// A device, by its key in `Config::devices`; `present` if connected now.
+    Device { key: String, present: bool },
+    /// The settings new devices start with.
+    Template,
+}
+
 struct State<'a> {
     /// Working copy; fonts and colours are edited here directly.
     cfg: Config,
+    tabs: Vec<Tab>,
+    /// Index into `tabs` of the device on the page.
+    current: usize,
+    /// The child dialog with the per-device controls.
+    page: HWND,
     /// Hotkey control value at open, to keep a Win-key hotkey the control cannot show.
     initial_hotkey_control: u16,
     initial_hotkey: String,
@@ -155,7 +217,8 @@ thread_local! {
 }
 
 /// Show the dialog modally. If it is already open, bring it to the front.
-pub fn show(owner: HWND, cfg: Config, hooks: Hooks<'_>) {
+/// `present`: keys of the devices connected now; they come first and cannot be removed.
+pub fn show(owner: HWND, cfg: Config, present: &[String], hooks: Hooks<'_>) {
     let open = OPEN.with(Cell::get);
     if open != 0 {
         unsafe {
@@ -166,6 +229,9 @@ pub fn show(owner: HWND, cfg: Config, hooks: Hooks<'_>) {
     let mut state = State {
         initial_hotkey_control: 0,
         initial_hotkey: cfg.hotkey.clone(),
+        tabs: tabs_for(&cfg, present),
+        current: 0,
+        page: HWND::default(),
         cfg,
         hooks,
         previewed: false,
@@ -191,6 +257,23 @@ pub fn show(owner: HWND, cfg: Config, hooks: Hooks<'_>) {
 
 /// DWLP_USER: the slot after DWLP_MSGRESULT and DWLP_DLGPROC.
 const DWLP_USER: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX((2 * size_of::<isize>()) as i32);
+const DWLP_MSGRESULT: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX(0);
+/// Tab-page background for the child page (ETDT_ENABLE | ETDT_USETABTEXTURE).
+const ETDT_ENABLETAB: u32 = 6;
+
+/// The device page hands its buttons and owner-drawn swatches to the dialog,
+/// which owns all state.
+unsafe extern "system" fn page_proc(page: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> isize {
+    match msg {
+        WM_COMMAND | WM_DRAWITEM => unsafe {
+            match GetParent(page) {
+                Ok(dialog) => SendMessageW(dialog, msg, Some(wparam), Some(lparam)).0,
+                Err(_) => 0,
+            }
+        },
+        _ => 0,
+    }
+}
 
 unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> isize {
     unsafe {
@@ -212,6 +295,27 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpar
                 let id = (wparam.0 & 0xFFFF) as i32;
                 on_command(hwnd, state, id);
                 1
+            }
+            WM_NOTIFY => {
+                let hdr = &*(lparam.0 as *const NMHDR);
+                if hdr.idFrom != ids::DEVICE_TABS as usize {
+                    return 0;
+                }
+                match hdr.code {
+                    // Keep the tab while the page has invalid input.
+                    TCN_SELCHANGING => {
+                        let blocked = !store_page_or_warn(hwnd, state);
+                        SetWindowLongPtrW(hwnd, DWLP_MSGRESULT, isize::from(blocked));
+                        1
+                    }
+                    TCN_SELCHANGE => {
+                        let i = send(hwnd, ids::DEVICE_TABS, TCM_GETCURSEL, 0, 0);
+                        state.current = (i.max(0) as usize).min(state.tabs.len() - 1);
+                        load_page(state);
+                        1
+                    }
+                    _ => 0,
+                }
             }
             WM_DRAWITEM => {
                 let item = &*(lparam.0 as *const DRAWITEMSTRUCT);
@@ -242,7 +346,9 @@ fn on_command(hwnd: HWND, state: &mut State, id: i32) {
         ids::APPLY => {
             apply(hwnd, state);
         }
-        ids::FADE => enable_fade_controls(hwnd),
+        ids::FADE => enable_fade_controls(state.page),
+        ids::DEV_ENABLED => enable_alert_controls(state.page),
+        ids::DEV_REMOVE => remove_current(hwnd, state),
         ids::PREVIEW => {
             if let Some((cfg, _)) = read_controls(hwnd, state) {
                 (state.hooks.preview)(&cfg);
@@ -251,15 +357,17 @@ fn on_command(hwnd: HWND, state: &mut State, id: i32) {
         }
         _ => {
             for (base, alert) in [(ids::ALERT_STYLE, true), (ids::INFO_STYLE, false)] {
-                let style = if alert { &mut state.cfg.alert.style } else { &mut state.cfg.info.style };
+                // The alert style lives on the device page.
+                let window = if alert { state.page } else { hwnd };
+                let style = if alert { &mut page_alert(state).style } else { &mut state.cfg.info.style };
                 match id - base {
                     STYLE_FONT => {
                         if pick_font(hwnd, style) {
-                            set_text(hwnd, base + STYLE_FONT_LABEL, &font_label(style));
+                            set_text(window, base + STYLE_FONT_LABEL, &font_label(style));
                         }
                     }
-                    STYLE_TEXT_COLOR => pick_color(hwnd, &mut style.text_color, base + STYLE_TEXT_COLOR),
-                    STYLE_BG_COLOR => pick_color(hwnd, &mut style.background, base + STYLE_BG_COLOR),
+                    STYLE_TEXT_COLOR => pick_color(window, &mut style.text_color, base + STYLE_TEXT_COLOR),
+                    STYLE_BG_COLOR => pick_color(window, &mut style.background, base + STYLE_BG_COLOR),
                     _ => {}
                 }
             }
@@ -341,7 +449,7 @@ fn get_int(hwnd: HWND, id: i32, name: &str, min: i32, max: i32) -> Result<i32, (
 }
 
 fn enable_fade_controls(hwnd: HWND) {
-    let on = get_check(hwnd, ids::FADE);
+    let on = get_check(hwnd, ids::FADE) && get_check(hwnd, ids::DEV_ENABLED);
     for id in FADE_CONTROLS {
         unsafe {
             if let Ok(ctrl) = GetDlgItem(Some(hwnd), id) {
@@ -417,16 +525,8 @@ fn translate(hwnd: HWND, state: &State) {
         let _ = SetWindowTextW(hwnd, &HSTRING::from(s.dlg_title));
     }
     for (id, text) in [
-        (ids::L_GENERAL, s.dlg_general),
         (ids::L_THRESHOLD, s.dlg_threshold),
         (ids::SUPPRESS, s.dlg_suppress),
-        (ids::L_POLL, s.dlg_poll),
-        (ids::L_SECONDS, s.dlg_seconds),
-        (ids::L_HOTKEY, s.dlg_hotkey),
-        (ids::AUTOSTART, s.dlg_autostart),
-        (ids::UPDATES, s.dlg_check_updates),
-        (ids::L_LANGUAGE, s.dlg_language),
-        (ids::L_ALERT_GROUP, s.dlg_alert_group),
         (ids::L_MESSAGE, s.dlg_message),
         (ids::L_PLACEHOLDERS, s.dlg_placeholders),
         (ids::L_ALERT_POSITION, s.dlg_position),
@@ -436,12 +536,27 @@ fn translate(hwnd: HWND, state: &State) {
         (ids::L_FADE_CHARGE_UNIT, s.dlg_fade_charge_unit),
         (ids::L_FADE_FROM, s.dlg_fade_from),
         (ids::L_FADE_TO, s.dlg_fade_to),
+        (ids::ALERT_STYLE + STYLE_FONT, s.dlg_font_alert),
+        (ids::DEV_ENABLED, s.dlg_dev_enabled),
+        (ids::DEV_REMOVE, s.dlg_dev_remove),
+        (ids::L_DEV_NAME, s.dlg_dev_name),
+    ] {
+        set_text(state.page, id, text);
+    }
+    for (id, text) in [
+        (ids::L_GENERAL, s.dlg_general),
+        (ids::L_POLL, s.dlg_poll),
+        (ids::L_SECONDS, s.dlg_seconds),
+        (ids::L_HOTKEY, s.dlg_hotkey),
+        (ids::AUTOSTART, s.dlg_autostart),
+        (ids::UPDATES, s.dlg_check_updates),
+        (ids::L_LANGUAGE, s.dlg_language),
+        (ids::L_ALERT_GROUP, s.dlg_alert_group),
         (ids::L_INFO_GROUP, s.dlg_info_group),
         (ids::L_INFO_POSITION, s.dlg_position),
         (ids::L_INFO_MARGIN, s.dlg_margin),
         (ids::L_OFFSET_X, s.dlg_offset_x),
         (ids::L_SHOW_FOR, s.dlg_show_for),
-        (ids::ALERT_STYLE + STYLE_FONT, s.dlg_font_alert),
         (ids::INFO_STYLE + STYLE_FONT, s.dlg_font_info),
         (ids::PREVIEW, s.dlg_preview),
         (IDOK.0, s.dlg_ok),
@@ -450,23 +565,25 @@ fn translate(hwnd: HWND, state: &State) {
     ] {
         set_text(hwnd, id, text);
     }
-    for (base, style) in [(ids::ALERT_STYLE, &state.cfg.alert.style), (ids::INFO_STYLE, &state.cfg.info.style)] {
-        set_text(hwnd, base + STYLE_FONT_LABEL, &font_label(style));
-        set_text(hwnd, base + STYLE_L_TEXT_COLOR, s.dlg_text_color);
-        set_text(hwnd, base + STYLE_L_TEXT_OPACITY, s.dlg_opacity);
-        set_text(hwnd, base + STYLE_L_PADDING, s.dlg_padding);
-        set_text(hwnd, base + STYLE_L_BACKGROUND, s.dlg_background);
-        set_text(hwnd, base + STYLE_L_BG_OPACITY, s.dlg_opacity);
-        set_text(hwnd, base + STYLE_L_RADIUS, s.dlg_radius);
+    let alert_style = &page_config(state).alert.style;
+    for (window, base, style) in [(state.page, ids::ALERT_STYLE, alert_style), (hwnd, ids::INFO_STYLE, &state.cfg.info.style)] {
+        set_text(window, base + STYLE_FONT_LABEL, &font_label(style));
+        set_text(window, base + STYLE_L_TEXT_COLOR, s.dlg_text_color);
+        set_text(window, base + STYLE_L_TEXT_OPACITY, s.dlg_opacity);
+        set_text(window, base + STYLE_L_PADDING, s.dlg_padding);
+        set_text(window, base + STYLE_L_BACKGROUND, s.dlg_background);
+        set_text(window, base + STYLE_L_BG_OPACITY, s.dlg_opacity);
+        set_text(window, base + STYLE_L_RADIUS, s.dlg_radius);
     }
     // Lists are rebuilt in the new language with the current choice kept.
-    fill_anchor_combo(hwnd, ids::ALERT_ANCHOR, get_anchor(hwnd, ids::ALERT_ANCHOR));
+    fill_anchor_combo(state.page, ids::ALERT_ANCHOR, get_anchor(state.page, ids::ALERT_ANCHOR));
     fill_anchor_combo(hwnd, ids::INFO_ANCHOR, get_anchor(hwnd, ids::INFO_ANCHOR));
     fill_language_combo(hwnd, get_language(hwnd));
     // A default message is shown in the language it will be displayed in.
-    if state.cfg.alert.message.is_empty() {
-        set_text(hwnd, ids::ALERT_MSG, s.alert_default_message);
+    if page_config(state).alert.message.is_empty() {
+        set_text(state.page, ids::ALERT_MSG, s.alert_default_message);
     }
+    fill_tabs(hwnd, state);
 }
 
 fn init_style(hwnd: HWND, base: i32, s: &TextStyle) {
@@ -487,10 +604,12 @@ fn read_style(hwnd: HWND, base: i32, s: &mut TextStyle) -> Result<(), (i32, Stri
 }
 
 fn init_controls(hwnd: HWND, state: &mut State) {
-    let c = &state.cfg;
     set_app_icon(hwnd);
-    set_int(hwnd, ids::THRESHOLD, ids::THRESHOLD_SPIN, c.threshold_percent.into(), 0, 100);
-    set_check(hwnd, ids::SUPPRESS, c.suppress_while_charging);
+    // Tabs first: the page is fitted below their header row.
+    fill_tabs(hwnd, state);
+    state.page = create_page(hwnd);
+    load_page(state);
+    let c = &state.cfg;
     set_int(hwnd, ids::POLL, ids::POLL_SPIN, c.poll_interval_s as i32, 5, 3600);
     set_check(hwnd, ids::AUTOSTART, autostart::is_enabled());
     set_check(hwnd, ids::UPDATES, c.check_for_updates);
@@ -501,16 +620,6 @@ fn init_controls(hwnd: HWND, state: &mut State) {
     let control_value = Hotkey::parse(&c.hotkey).ok().flatten().map_or(0, |h| h.to_control());
     send(hwnd, ids::HOTKEY, HKM_SETHOTKEY, control_value as usize, 0);
     state.initial_hotkey_control = control_value;
-
-    set_text(hwnd, ids::ALERT_MSG, c.alert.effective_message());
-    fill_anchor_combo(hwnd, ids::ALERT_ANCHOR, c.alert.anchor);
-    set_int(hwnd, ids::ALERT_MARGIN, ids::ALERT_MARGIN_SPIN, c.alert.margin, -2000, 2000);
-    init_style(hwnd, ids::ALERT_STYLE, &c.alert.style);
-    set_check(hwnd, ids::FADE, c.alert.fade.enabled);
-    set_int(hwnd, ids::FADE_CHARGE, ids::FADE_CHARGE_SPIN, c.alert.fade.end_percent.into(), 0, 100);
-    set_int(hwnd, ids::FADE_START, ids::FADE_START_SPIN, c.alert.fade.start_opacity.into(), 0, 100);
-    set_int(hwnd, ids::FADE_END, ids::FADE_END_SPIN, c.alert.fade.end_opacity.into(), 0, 100);
-    enable_fade_controls(hwnd);
 
     fill_anchor_combo(hwnd, ids::INFO_ANCHOR, c.info.anchor);
     set_int(hwnd, ids::INFO_MARGIN, ids::INFO_MARGIN_SPIN, c.info.margin, -2000, 2000);
@@ -527,9 +636,8 @@ fn read_controls(hwnd: HWND, state: &State) -> Option<(Config, bool)> {
     let result = (|| -> Result<Config, (i32, String)> {
         let n = t();
         let mut c = state.cfg.clone();
+        store_page(state, &mut c)?;
         c.language = get_language(hwnd);
-        c.threshold_percent = get_int(hwnd, ids::THRESHOLD, n.field_threshold, 0, 100)? as u8;
-        c.suppress_while_charging = get_check(hwnd, ids::SUPPRESS);
         c.check_for_updates = get_check(hwnd, ids::UPDATES);
         c.poll_interval_s = get_int(hwnd, ids::POLL, n.field_poll, 5, 3600)? as u32;
         let hk = send(hwnd, ids::HOTKEY, HKM_GETHOTKEY, 0, 0) as u16;
@@ -540,20 +648,6 @@ fn read_controls(hwnd: HWND, state: &State) -> Option<(Config, bool)> {
         };
         if let Err(e) = Hotkey::parse(&c.hotkey) {
             return Err((ids::HOTKEY, fill!(n.err_hotkey, error = e)));
-        }
-
-        c.alert.message = get_text(hwnd, ids::ALERT_MSG);
-        if c.alert.message.trim().is_empty() {
-            return Err((ids::ALERT_MSG, n.err_message_empty.into()));
-        }
-        c.alert.anchor = get_anchor(hwnd, ids::ALERT_ANCHOR);
-        c.alert.margin = get_int(hwnd, ids::ALERT_MARGIN, n.field_alert_margin, -2000, 2000)?;
-        read_style(hwnd, ids::ALERT_STYLE, &mut c.alert.style)?;
-        // Greyed-out fade fields are not validated; invalid ones keep the old values.
-        match read_fade(hwnd, c.threshold_percent) {
-            Ok(fade) => c.alert.fade = fade,
-            Err(e) if get_check(hwnd, ids::FADE) => return Err(e),
-            Err(_) => c.alert.fade.enabled = false,
         }
 
         c.info.anchor = get_anchor(hwnd, ids::INFO_ANCHOR);
@@ -570,14 +664,235 @@ fn read_controls(hwnd: HWND, state: &State) -> Option<(Config, bool)> {
         Ok(c) => Some((c, get_check(hwnd, ids::AUTOSTART))),
         Err((id, msg)) => {
             warn(hwnd, &msg);
-            unsafe {
-                if let Ok(ctrl) = GetDlgItem(Some(hwnd), id) {
-                    let _ = SetFocus(Some(ctrl));
-                }
-            }
+            focus(hwnd, state.page, id);
             None
         }
     }
+}
+
+/// Focus a control of the dialog or of the device page.
+fn focus(hwnd: HWND, page: HWND, id: i32) {
+    unsafe {
+        if let Ok(ctrl) = GetDlgItem(Some(hwnd), id).or_else(|_| GetDlgItem(Some(page), id)) {
+            let _ = SetFocus(Some(ctrl));
+        }
+    }
+}
+
+// ---- device tabs ------------------------------------------------------------------------
+
+/// Connected devices first, then the others by name, then the template.
+fn tabs_for(cfg: &Config, present: &[String]) -> Vec<Tab> {
+    let label = |key: &String| cfg.devices.get(key).map(|d| d.label(&d.name).to_lowercase()).unwrap_or_default();
+    let mut here: Vec<&String> = present.iter().filter(|k| cfg.devices.contains_key(*k)).collect();
+    here.sort_by_key(|k| label(k));
+    let mut away: Vec<&String> = cfg.devices.keys().filter(|k| !present.contains(k)).collect();
+    away.sort_by_key(|k| label(k));
+    here.into_iter()
+        .map(|k| Tab::Device { key: k.clone(), present: true })
+        .chain(away.into_iter().map(|k| Tab::Device { key: k.clone(), present: false }))
+        .chain(std::iter::once(Tab::Template))
+        .collect()
+}
+
+fn tab_label(cfg: &Config, tab: &Tab) -> String {
+    match tab {
+        Tab::Device { key, .. } => cfg.devices.get(key).map_or(key.clone(), |d| d.label(&d.name).to_string()),
+        Tab::Template => t().dlg_dev_template.into(),
+    }
+}
+
+fn fill_tabs(hwnd: HWND, state: &State) {
+    send(hwnd, ids::DEVICE_TABS, TCM_DELETEALLITEMS, 0, 0);
+    for (i, tab) in state.tabs.iter().enumerate() {
+        let mut text: Vec<u16> = tab_label(&state.cfg, tab).encode_utf16().chain(Some(0)).collect();
+        let item = TCITEMW { mask: TCIF_TEXT, pszText: windows::core::PWSTR(text.as_mut_ptr()), ..Default::default() };
+        send(hwnd, ids::DEVICE_TABS, TCM_INSERTITEMW, i, &item as *const TCITEMW as isize);
+    }
+    send(hwnd, ids::DEVICE_TABS, TCM_SETCURSEL, state.current, 0);
+}
+
+/// Create the device page inside the tab control's display area, just above
+/// the tab control in z-order (it must paint over it) and in tab order.
+fn create_page(hwnd: HWND) -> HWND {
+    unsafe {
+        let instance = GetModuleHandleW(None).ok().map(Into::into);
+        let Ok(page) = CreateDialogParamW(
+            instance,
+            PCWSTR(ids::IDD_DEVICE_PAGE as usize as *const u16),
+            Some(hwnd),
+            Some(page_proc),
+            LPARAM(0),
+        ) else {
+            return HWND::default();
+        };
+        let _ = EnableThemeDialogTexture(page, ETDT_ENABLETAB);
+        if let Ok(tabs) = GetDlgItem(Some(hwnd), ids::DEVICE_TABS) {
+            let mut rc = RECT::default();
+            let _ = GetWindowRect(tabs, &mut rc);
+            send(hwnd, ids::DEVICE_TABS, TCM_ADJUSTRECT, 0, &mut rc as *mut RECT as isize);
+            let mut corners = [
+                windows::Win32::Foundation::POINT { x: rc.left, y: rc.top },
+                windows::Win32::Foundation::POINT { x: rc.right, y: rc.bottom },
+            ];
+            MapWindowPoints(None, Some(hwnd), &mut corners);
+            let after = GetDlgItem(Some(hwnd), ids::L_ALERT_GROUP).ok();
+            let _ = SetWindowPos(
+                page,
+                after,
+                corners[0].x,
+                corners[0].y,
+                corners[1].x - corners[0].x,
+                corners[1].y - corners[0].y,
+                SWP_NOACTIVATE,
+            );
+        }
+        let _ = ShowWindow(page, SW_SHOW);
+        page
+    }
+}
+
+/// Settings of the device on the page (the template on its tab).
+fn page_config(state: &State) -> DeviceConfig {
+    match &state.tabs[state.current] {
+        Tab::Device { key, .. } => state.cfg.device(key).into_owned(),
+        Tab::Template => state.cfg.template(),
+    }
+}
+
+/// The alert settings on the page, for editing fonts and colours in place.
+fn page_alert<'s>(state: &'s mut State) -> &'s mut AlertConfig {
+    match &state.tabs[state.current] {
+        Tab::Device { key, .. } => {
+            let template = state.cfg.template();
+            &mut state.cfg.devices.entry(key.clone()).or_insert(template).alert
+        }
+        Tab::Template => &mut state.cfg.alert,
+    }
+}
+
+fn set_page_config(cfg: &mut Config, tab: &Tab, d: DeviceConfig) {
+    match tab {
+        Tab::Device { key, .. } => {
+            cfg.devices.insert(key.clone(), d);
+        }
+        Tab::Template => cfg.set_template(&d),
+    }
+}
+
+/// Show the current tab's settings on the page.
+fn load_page(state: &State) {
+    let page = state.page;
+    let d = page_config(state);
+    let template = state.tabs[state.current] == Tab::Template;
+    let removable = matches!(state.tabs[state.current], Tab::Device { present: false, .. });
+    set_check(page, ids::DEV_ENABLED, d.enabled);
+    set_text(page, ids::DEV_NAME, &d.display_name);
+    // The device's own name shows greyed while no name of one's own is set.
+    let cue: Vec<u16> = d.name.encode_utf16().chain(Some(0)).collect();
+    send(page, ids::DEV_NAME, EM_SETCUEBANNER, 1, cue.as_ptr() as isize);
+    set_int(page, ids::THRESHOLD, ids::THRESHOLD_SPIN, d.threshold_percent.into(), 0, 100);
+    set_check(page, ids::SUPPRESS, d.suppress_while_charging);
+    set_text(page, ids::ALERT_MSG, d.alert.effective_message());
+    fill_anchor_combo(page, ids::ALERT_ANCHOR, d.alert.anchor);
+    set_int(page, ids::ALERT_MARGIN, ids::ALERT_MARGIN_SPIN, d.alert.margin, -2000, 2000);
+    init_style(page, ids::ALERT_STYLE, &d.alert.style);
+    set_check(page, ids::FADE, d.alert.fade.enabled);
+    set_int(page, ids::FADE_CHARGE, ids::FADE_CHARGE_SPIN, d.alert.fade.end_percent.into(), 0, 100);
+    set_int(page, ids::FADE_START, ids::FADE_START_SPIN, d.alert.fade.start_opacity.into(), 0, 100);
+    set_int(page, ids::FADE_END, ids::FADE_END_SPIN, d.alert.fade.end_opacity.into(), 0, 100);
+    unsafe {
+        for (id, on) in [(ids::DEV_ENABLED, !template), (ids::DEV_NAME, !template), (ids::L_DEV_NAME, !template)] {
+            if let Ok(ctrl) = GetDlgItem(Some(page), id) {
+                let _ = EnableWindow(ctrl, on);
+            }
+        }
+        if let Ok(ctrl) = GetDlgItem(Some(page), ids::DEV_REMOVE) {
+            let _ = ShowWindow(ctrl, if removable { SW_SHOW } else { SW_HIDE });
+        }
+    }
+    enable_alert_controls(page);
+    for id in [ids::ALERT_STYLE + STYLE_TEXT_COLOR, ids::ALERT_STYLE + STYLE_BG_COLOR] {
+        unsafe {
+            if let Ok(ctrl) = GetDlgItem(Some(page), id) {
+                let _ = InvalidateRect(Some(ctrl), None, true);
+            }
+        }
+    }
+}
+
+/// Read the page into `cfg` under the current tab, validating it.
+fn store_page(state: &State, cfg: &mut Config) -> Result<(), (i32, String)> {
+    let page = state.page;
+    let n = t();
+    let tab = &state.tabs[state.current];
+    let mut d = match tab {
+        Tab::Device { key, .. } => cfg.device(key).into_owned(),
+        Tab::Template => cfg.template(),
+    };
+    // Fonts and colours were edited in the working copy already.
+    d.alert.style = page_config(state).alert.style;
+    if *tab != Tab::Template {
+        d.enabled = get_check(page, ids::DEV_ENABLED);
+        let name = get_text(page, ids::DEV_NAME).trim().to_string();
+        d.display_name = if name == d.name { String::new() } else { name };
+    }
+    d.threshold_percent = get_int(page, ids::THRESHOLD, n.field_threshold, 0, 100)? as u8;
+    d.suppress_while_charging = get_check(page, ids::SUPPRESS);
+    d.alert.message = get_text(page, ids::ALERT_MSG);
+    if d.alert.message.trim().is_empty() {
+        return Err((ids::ALERT_MSG, n.err_message_empty.into()));
+    }
+    d.alert.anchor = get_anchor(page, ids::ALERT_ANCHOR);
+    d.alert.margin = get_int(page, ids::ALERT_MARGIN, n.field_alert_margin, -2000, 2000)?;
+    read_style(page, ids::ALERT_STYLE, &mut d.alert.style)?;
+    // Greyed-out fade fields are not validated; invalid ones keep the old values.
+    match read_fade(page, d.threshold_percent) {
+        Ok(fade) => d.alert.fade = fade,
+        Err(e) if get_check(page, ids::FADE) && d.enabled => return Err(e),
+        Err(_) => d.alert.fade.enabled = false,
+    }
+    set_page_config(cfg, tab, d);
+    Ok(())
+}
+
+/// Store the page into the working copy; on invalid input tell the user.
+fn store_page_or_warn(hwnd: HWND, state: &mut State) -> bool {
+    let mut cfg = state.cfg.clone();
+    match store_page(state, &mut cfg) {
+        Ok(()) => {
+            state.cfg = cfg;
+            true
+        }
+        Err((id, msg)) => {
+            warn(hwnd, &msg);
+            focus(hwnd, state.page, id);
+            false
+        }
+    }
+}
+
+/// Forget a device that is not connected (its history stays).
+fn remove_current(hwnd: HWND, state: &mut State) {
+    let Tab::Device { key, present: false } = state.tabs[state.current].clone() else { return };
+    state.cfg.devices.remove(&key);
+    state.tabs.remove(state.current);
+    state.current = state.current.min(state.tabs.len() - 1);
+    fill_tabs(hwnd, state);
+    load_page(state);
+}
+
+/// Grey out the alert fields of a device that is not tracked.
+fn enable_alert_controls(page: HWND) {
+    let on = get_check(page, ids::DEV_ENABLED);
+    for id in ALERT_CONTROLS {
+        unsafe {
+            if let Ok(ctrl) = GetDlgItem(Some(page), id) {
+                let _ = EnableWindow(ctrl, on);
+            }
+        }
+    }
+    enable_fade_controls(page);
 }
 
 // ---- fonts and colours ------------------------------------------------------------------
@@ -669,8 +984,8 @@ fn pick_color(hwnd: HWND, hex: &mut String, button: i32) {
 fn draw_swatch(state: &State, item: &DRAWITEMSTRUCT) {
     let id = item.CtlID as i32;
     let hex = match id {
-        x if x == ids::ALERT_STYLE + STYLE_TEXT_COLOR => &state.cfg.alert.style.text_color,
-        x if x == ids::ALERT_STYLE + STYLE_BG_COLOR => &state.cfg.alert.style.background,
+        x if x == ids::ALERT_STYLE + STYLE_TEXT_COLOR => &page_config(state).alert.style.text_color,
+        x if x == ids::ALERT_STYLE + STYLE_BG_COLOR => &page_config(state).alert.style.background,
         x if x == ids::INFO_STYLE + STYLE_TEXT_COLOR => &state.cfg.info.style.text_color,
         x if x == ids::INFO_STYLE + STYLE_BG_COLOR => &state.cfg.info.style.background,
         _ => return,

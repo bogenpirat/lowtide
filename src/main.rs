@@ -32,7 +32,7 @@ fn main() {
     let simulate = args
         .iter()
         .position(|a| a == "--simulate")
-        .map(|i| args.get(i + 1).and_then(|s| s.parse::<u8>().ok()).unwrap_or(5));
+        .map(|i| sources::simulated::parse_levels(args.get(i + 1).map(String::as_str)));
 
     // Restarted by an update: let the old process finish exiting first, or it
     // would still hold the single-instance mutex below.
